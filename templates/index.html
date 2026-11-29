@@ -687,17 +687,17 @@
             <table class="w-full text-left text-xs text-slate-300">
               <thead class="bg-slate-950 uppercase text-[11px] text-slate-400 border-b border-slate-800 select-none align-bottom">
                 <tr>
-                  <th onclick="sortArtistDashboardTable('group', 'artist')" class="py-2.5 px-3 min-w-[130px] cursor-pointer hover:text-white">Artist ⬍</th>
-                  <th onclick="sortArtistDashboardTable('group', 'generation')" class="py-2.5 px-1.5 w-16 cursor-pointer hover:text-white">Gen ⬍</th>
-                  <th onclick="sortArtistDashboardTable('group', 'status')" class="py-2.5 px-1.5 cursor-pointer hover:text-white">Status ⬍</th>
-                  <th onclick="sortArtistDashboardTable('group', 'compacted_qwar')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight text-indigo-300">Q-WAR ⬍</th>
-                  <th onclick="sortArtistDashboardTable('group', 'qwar_per_track')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight text-indigo-300">Q-WAR<br>Rate ⬍</th>
-                  <th onclick="sortArtistDashboardTable('group', 'overall_avg')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight">Track<br>Avg ⬍</th>
-                  <th onclick="sortArtistDashboardTable('group', 'overall_hit_rate')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight">Hit<br>Rate ⬍</th>
-                  <th onclick="sortArtistDashboardTable('group', 'overall_perfect')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight">Perfect<br>5s ⬍</th>
-                  <th onclick="sortArtistDashboardTable('group', 'overall_perfect_pct')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight">Perfect<br>5s % ⬍</th>
-                  <th onclick="sortArtistDashboardTable('group', 'total_catalog_tracks')" class="py-2.5 px-2.5 text-right cursor-pointer hover:text-white">Tracks ⬍</th>
-                  <th onclick="sortArtistDashboardTable('group', 'tracks_per_year')" class="py-2.5 px-2.5 text-right cursor-pointer hover:text-white">Productivity ⬍</th>
+                  <th onclick="sortArtistDashboardTable('group', 'artist')" class="py-2.5 px-3 min-w-[130px] cursor-pointer hover:text-white"><span class="whitespace-nowrap">Artist ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('group', 'generation')" class="py-2.5 px-1.5 w-16 cursor-pointer hover:text-white"><span class="whitespace-nowrap">Gen ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('group', 'status')" class="py-2.5 px-1.5 cursor-pointer hover:text-white"><span class="whitespace-nowrap">Status ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('group', 'compacted_qwar')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight text-indigo-300"><span class="whitespace-nowrap">Q-WAR ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('group', 'qwar_per_track')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight text-indigo-300">Q-WAR<br><span class="whitespace-nowrap">Rate ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('group', 'overall_avg')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight">Track<br><span class="whitespace-nowrap">Avg ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('group', 'overall_hit_rate')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight">Hit<br><span class="whitespace-nowrap">Rate ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('group', 'overall_perfect')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight">Perfect<br><span class="whitespace-nowrap">5s ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('group', 'overall_perfect_pct')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight">Perfect<br><span class="whitespace-nowrap">5s % ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('group', 'total_catalog_tracks')" class="py-2.5 px-2.5 text-right cursor-pointer hover:text-white"><span class="whitespace-nowrap">Tracks ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('group', 'tracks_per_year')" class="py-2.5 px-2.5 text-right cursor-pointer hover:text-white"><span class="whitespace-nowrap">Productivity ⬍</span></th>
                 </tr>
               </thead>
               <tbody id="group-artists-tbody" class="divide-y divide-slate-800 font-sans"></tbody>
@@ -784,17 +784,17 @@
             <table class="w-full text-left text-xs text-slate-300">
               <thead class="bg-slate-950 uppercase text-[11px] text-slate-400 border-b border-slate-800 select-none align-bottom">
                 <tr>
-                  <th onclick="sortArtistDashboardTable('solo', 'artist')" class="py-2.5 px-3 min-w-[130px] cursor-pointer hover:text-white">Artist ⬍</th>
-                  <th onclick="sortArtistDashboardTable('solo', 'parent_groups')" class="py-2.5 px-1.5 text-left cursor-pointer hover:text-white">Group(s) ⬍</th>
-                  <th onclick="sortArtistDashboardTable('solo', 'status')" class="py-2.5 px-1.5 cursor-pointer hover:text-white">Status ⬍</th>
-                  <th onclick="sortArtistDashboardTable('solo', 'compacted_qwar')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight text-indigo-300">Q-WAR ⬍</th>
-                  <th onclick="sortArtistDashboardTable('solo', 'qwar_per_track')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight text-indigo-300">Q-WAR<br>Rate ⬍</th>
-                  <th onclick="sortArtistDashboardTable('solo', 'overall_avg')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight">Track<br>Avg ⬍</th>
-                  <th onclick="sortArtistDashboardTable('solo', 'overall_hit_rate')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight">Hit<br>Rate ⬍</th>
-                  <th onclick="sortArtistDashboardTable('solo', 'overall_perfect')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight">Perfect<br>5s ⬍</th>
-                  <th onclick="sortArtistDashboardTable('solo', 'overall_perfect_pct')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight">Perfect<br>5s % ⬍</th>
-                  <th onclick="sortArtistDashboardTable('solo', 'total_catalog_tracks')" class="py-2.5 px-2.5 text-right cursor-pointer hover:text-white">Tracks ⬍</th>
-                  <th onclick="sortArtistDashboardTable('solo', 'tracks_per_year')" class="py-2.5 px-2.5 text-right cursor-pointer hover:text-white">Productivity ⬍</th>
+                  <th onclick="sortArtistDashboardTable('solo', 'artist')" class="py-2.5 px-3 min-w-[130px] cursor-pointer hover:text-white"><span class="whitespace-nowrap">Artist ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('solo', 'parent_groups')" class="py-2.5 px-1.5 text-left cursor-pointer hover:text-white"><span class="whitespace-nowrap">Group(s) ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('solo', 'status')" class="py-2.5 px-1.5 cursor-pointer hover:text-white"><span class="whitespace-nowrap">Status ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('solo', 'compacted_qwar')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight text-indigo-300"><span class="whitespace-nowrap">Q-WAR ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('solo', 'qwar_per_track')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight text-indigo-300">Q-WAR<br><span class="whitespace-nowrap">Rate ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('solo', 'overall_avg')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight">Track<br><span class="whitespace-nowrap">Avg ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('solo', 'overall_hit_rate')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight">Hit<br><span class="whitespace-nowrap">Rate ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('solo', 'overall_perfect')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight">Perfect<br><span class="whitespace-nowrap">5s ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('solo', 'overall_perfect_pct')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight">Perfect<br><span class="whitespace-nowrap">5s % ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('solo', 'total_catalog_tracks')" class="py-2.5 px-2.5 text-right cursor-pointer hover:text-white"><span class="whitespace-nowrap">Tracks ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('solo', 'tracks_per_year')" class="py-2.5 px-2.5 text-right cursor-pointer hover:text-white"><span class="whitespace-nowrap">Productivity ⬍</span></th>
                 </tr>
               </thead>
               <tbody id="solo-artists-tbody" class="divide-y divide-slate-800 font-sans"></tbody>
@@ -1060,6 +1060,7 @@
               <option value="">All Types</option>
               <option value="EP">EP / Mini Album</option>
               <option value="LP">LP / Studio Album</option>
+              <option value="EP_LP">EP &amp; LP Albums</option>
               <option value="Single">Single Album</option>
             </select>
           </div>
@@ -1079,10 +1080,10 @@
             <select id="album-filter-rating" onchange="currentPage = 1; renderFilteredAlbums()"
                     class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-indigo-500">
               <option value="all">Any Rating</option>
-              <option value="5.0">5.0 (Flawless)</option>
-              <option value="4.0">≥ 4.0</option>
-              <option value="3.0">≥ 3.0</option>
-              <option value="unrated">Unrated</option>
+              <option value="gte_4.5">≥ 4.5</option>
+              <option value="4.0_4.5">4.0 – 4.5</option>
+              <option value="3.5_4.0">3.5 – 4.0</option>
+              <option value="lt_3.5">&lt; 3.5</option>
             </select>
           </div>
         </div>
@@ -1117,14 +1118,23 @@
             </select>
           </div>
           <div>
-            <label class="block text-slate-400 font-semibold uppercase mb-1">Release Date</label>
+            <label class="block text-slate-400 font-semibold uppercase mb-1">Date Filter</label>
             <select id="track-filter-date" onchange="currentPage = 1; applyFilters()"
                     class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-indigo-500">
               <option value="all">Any Date</option>
-              <option value="60d">Past 60 Days</option>
-              <option value="6m">Recent (&lt; 6 Months)</option>
-              <option value="current_year">This Calendar Year</option>
-              <option value="prev_year">Last Calendar Year</option>
+              <optgroup label="Release Date">
+                <option value="60d">Released: Past 60 Days</option>
+                <option value="6m">Released: Recent (&lt; 6 Months)</option>
+                <option value="current_year">Released: This Calendar Year</option>
+                <option value="prev_year">Released: Last Calendar Year</option>
+              </optgroup>
+              <optgroup label="Scored On">
+                <option value="scored_60d">Scored: Past 60 Days</option>
+                <option value="scored_6m">Scored: Past 6 Months</option>
+                <option value="scored_stale_6m">Stale: &gt; 6 Months Ago</option>
+                <option value="scored_stale_1y">Stale: &gt; 1 Year Ago</option>
+                <option value="scored_none">Not Scored</option>
+              </optgroup>
             </select>
           </div>
           <div>
@@ -1132,10 +1142,20 @@
             <select id="track-filter-rating" onchange="currentPage = 1; applyFilters()"
                     class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-indigo-500">
               <option value="all">Any Rating</option>
-              <option value="5.0">5.0 (Perfect Only)</option>
-              <option value="4.0">≥ 4.0</option>
-              <option value="half_step">In Work (x.5)</option>
+              <option value="hits">≥ 3.5 (Hits Only)</option>
+              <option value="non_hits">≤ 3.0 (Non-Hits)</option>
               <option value="unrated">Unrated</option>
+              <optgroup label="Exact Score">
+                <option value="exact:5.0">5.0 (Perfect Only)</option>
+                <option value="exact:4.5">4.5</option>
+                <option value="exact:4.0">4.0</option>
+                <option value="exact:3.5">3.5</option>
+                <option value="exact:3.0">3.0</option>
+                <option value="exact:2.5">2.5</option>
+                <option value="exact:2.0">2.0</option>
+                <option value="exact:1.5">1.5</option>
+                <option value="exact:1.0">1.0</option>
+              </optgroup>
             </select>
           </div>
         </div>
@@ -1197,12 +1217,12 @@
           <table class="w-full text-left text-xs text-slate-300">
             <thead class="bg-slate-950 uppercase text-slate-400 border-b border-slate-800 select-none">
               <tr>
-                <th onclick="sortAlbumsTable('album_title')" class="py-2.5 px-3 cursor-pointer hover:text-white">Album Title ⬍</th>
-                <th onclick="sortAlbumsTable('artist')" class="py-2.5 px-3 cursor-pointer hover:text-white">Artist ⬍</th>
-                <th onclick="sortAlbumsTable('album_type')" class="py-2.5 px-2 w-24 text-center cursor-pointer hover:text-white">Type ⬍</th>
-                <th onclick="sortAlbumsTable('release_date')" class="py-2.5 px-3 w-28 cursor-pointer hover:text-white">Date ⬍</th>
-                <th onclick="sortAlbumsTable('track_count')" class="py-2.5 px-2 text-center w-28 cursor-pointer hover:text-white">Tracks ⬍</th>
-                <th onclick="sortAlbumsTable('avg_rating')" class="py-2.5 px-3 text-right w-28 cursor-pointer hover:text-white">Track Avg. ⬍</th>
+                <th onclick="sortAlbumsTable('album_title')" class="py-2.5 px-3 cursor-pointer hover:text-white">Album <span class="whitespace-nowrap">Title ⬍</span></th>
+                <th onclick="sortAlbumsTable('artist')" class="py-2.5 px-3 cursor-pointer hover:text-white"><span class="whitespace-nowrap">Artist ⬍</span></th>
+                <th onclick="sortAlbumsTable('album_type')" class="py-2.5 px-2 w-24 text-center cursor-pointer hover:text-white"><span class="whitespace-nowrap">Type ⬍</span></th>
+                <th onclick="sortAlbumsTable('release_date')" class="py-2.5 px-3 w-28 cursor-pointer hover:text-white"><span class="whitespace-nowrap">Date ⬍</span></th>
+                <th onclick="sortAlbumsTable('track_count')" class="py-2.5 px-2 text-center w-28 cursor-pointer hover:text-white"><span class="whitespace-nowrap">Tracks ⬍</span></th>
+                <th onclick="sortAlbumsTable('avg_rating')" class="py-2.5 px-3 text-right w-28 cursor-pointer hover:text-white">Track <span class="whitespace-nowrap">Avg. ⬍</span></th>
               </tr>
             </thead>
             <tbody id="library-albums-tbody" class="divide-y divide-slate-800 font-sans"></tbody>
@@ -1214,11 +1234,12 @@
           <table class="w-full text-left text-xs text-slate-300">
             <thead class="bg-slate-950 uppercase text-slate-400 border-b border-slate-800 select-none">
               <tr>
-                <th onclick="sortTable('rating')" class="py-2.5 px-3 w-20 cursor-pointer hover:text-white">Score ⬍</th>
-                <th onclick="sortTable('track_title')" class="py-2.5 px-3 cursor-pointer hover:text-white">Song Title ⬍</th>
-                <th onclick="sortTable('artist_name')" class="py-2.5 px-3 cursor-pointer hover:text-white">Artist ⬍</th>
-                <th onclick="sortTable('album_title')" class="py-2.5 px-3 cursor-pointer hover:text-white">Album ⬍</th>
-                <th onclick="sortTable('release_date')" class="py-2.5 px-3 w-28 cursor-pointer hover:text-white">Date ⬍</th>
+                <th onclick="sortTable('rating')" class="py-2.5 px-3 w-20 cursor-pointer hover:text-white"><span class="whitespace-nowrap">Score ⬍</span></th>
+                <th onclick="sortTable('track_title')" class="py-2.5 px-3 cursor-pointer hover:text-white">Song <span class="whitespace-nowrap">Title ⬍</span></th>
+                <th onclick="sortTable('artist_name')" class="py-2.5 px-3 cursor-pointer hover:text-white"><span class="whitespace-nowrap">Artist ⬍</span></th>
+                <th onclick="sortTable('album_title')" class="py-2.5 px-3 cursor-pointer hover:text-white"><span class="whitespace-nowrap">Album ⬍</span></th>
+                <th onclick="sortTable('release_date')" class="py-2.5 px-3 w-28 cursor-pointer hover:text-white">Release <span class="whitespace-nowrap">Date ⬍</span></th>
+                <th onclick="sortTable('last_scored_at')" class="py-2.5 px-3 w-28 cursor-pointer hover:text-white">Scored <span class="whitespace-nowrap">On ⬍</span></th>
                 <th class="py-2.5 px-3">Notes</th>
               </tr>
             </thead>

@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     is_title_track BOOLEAN DEFAULT 0,
     track_type TEXT DEFAULT 'core',
     notes TEXT,
+    last_scored_at TEXT,
     FOREIGN KEY (album_id) REFERENCES albums (id) ON DELETE CASCADE,
     UNIQUE(album_id, title)
 );

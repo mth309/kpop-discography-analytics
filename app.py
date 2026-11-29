@@ -626,7 +626,10 @@ def update_track_rating(track_id: int, payload: TrackScoreUpdate):
     updated = update_single_track_rating(track_id, payload.rating)
     if not updated:
         raise HTTPException(status_code=404, detail="Track not found.")
-    return {"status": "updated", "track_id": track_id, "rating": payload.rating}
+    with database.get_connection() as conn:
+        row = conn.execute("SELECT last_scored_at FROM tracks WHERE id = ?", (track_id,)).fetchone()
+        last_scored_at = row["last_scored_at"] if row else None
+    return {"status": "updated", "track_id": track_id, "rating": payload.rating, "last_scored_at": last_scored_at}
 
 
 # ---------------------------------------------------------------------------

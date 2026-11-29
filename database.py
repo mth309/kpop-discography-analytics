@@ -117,6 +117,9 @@ def init_db(schema_file: Optional[Union[str, Path]] = None) -> None:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(artists)").fetchall()}
         if "parent_groups" not in cols:
             conn.execute("ALTER TABLE artists ADD COLUMN parent_groups TEXT")
+        track_cols = {r["name"] for r in conn.execute("PRAGMA table_info(tracks)").fetchall()}
+        if "last_scored_at" not in track_cols:
+            conn.execute("ALTER TABLE tracks ADD COLUMN last_scored_at TEXT")
         conn.commit()
         conn.execute("PRAGMA journal_mode = WAL;")
         conn.execute("PRAGMA user_version = 1;")
@@ -254,7 +257,7 @@ def get_album_details(album_id: int) -> Optional[Dict[str, Any]]:
             return None
         
         cur.execute("""
-            SELECT id, track_number, title, rating, is_title_track, track_type, notes
+            SELECT id, track_number, title, rating, is_title_track, track_type, notes, last_scored_at
             FROM tracks
             WHERE album_id = ?
             ORDER BY track_number ASC
@@ -296,7 +299,18 @@ def commit_album_payload(payload: Dict[str, Any], album_id: Optional[int] = None
         cur = conn.cursor()
         artist_id = get_or_create_artist(conn, artist_name)
 
+        existing_tracks_by_id: Dict[int, Tuple[Optional[float], Optional[str]]] = {}
+        existing_id_by_title: Dict[str, int] = {}
         if target_album_id:
+            cur.execute(
+                "SELECT id, title, rating, last_scored_at FROM tracks WHERE album_id = ?",
+                (target_album_id,),
+            )
+            for ex in cur.fetchall():
+                existing_tracks_by_id[ex["id"]] = (ex["rating"], ex["last_scored_at"])
+                if ex["title"]:
+                    existing_id_by_title[ex["title"].strip().casefold()] = ex["id"]
+
             cur.execute(
                 """
                 UPDATE albums 
@@ -306,7 +320,6 @@ def commit_album_payload(payload: Dict[str, Any], album_id: Optional[int] = None
                 """,
                 (artist_id, album_title, release_date, album_type, mb_release_group_id, target_album_id)
             )
-            cur.execute("DELETE FROM tracks WHERE album_id = ?", (target_album_id,))
             saved_album_id = target_album_id
         else:
             saved_album_id = add_album(
@@ -318,27 +331,92 @@ def commit_album_payload(payload: Dict[str, Any], album_id: Optional[int] = None
                 mb_release_group_id=mb_release_group_id
             )
 
+        today_str = date.today().isoformat()
+        resolved_rows: List[Tuple[Optional[int], Dict[str, Any], str, Optional[float], int, str, Optional[str]]] = []
+        claimed_ids: set[int] = set()
+
         for idx, track in enumerate(tracks, start=1):
             clean_track_title = track["title"].strip()
             is_title = 1 if track.get("is_title_track") else 0
             track_type = track.get("track_type") or "core"
+            new_rating = track.get("rating")
 
-            cur.execute(
-                """
-                INSERT OR IGNORE INTO tracks 
-                (album_id, track_number, title, rating, is_title_track, track_type, notes)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    saved_album_id,
-                    track.get("track_number", idx),
-                    clean_track_title,
-                    track.get("rating"),
-                    is_title,
-                    track_type,
-                    track.get("notes")
+            matched_id: Optional[int] = None
+            if target_album_id:
+                req_id = track.get("id")
+                if req_id in existing_tracks_by_id and req_id not in claimed_ids:
+                    matched_id = req_id
+                else:
+                    cand_id = existing_id_by_title.get(clean_track_title.casefold())
+                    if cand_id is not None and cand_id not in claimed_ids:
+                        matched_id = cand_id
+
+            if matched_id is not None:
+                claimed_ids.add(matched_id)
+                prev_rating, prev_scored_at = existing_tracks_by_id[matched_id]
+                if new_rating is None:
+                    last_scored_at = None
+                elif prev_rating == new_rating:
+                    last_scored_at = prev_scored_at
+                else:
+                    last_scored_at = today_str
+            else:
+                last_scored_at = (track.get("last_scored_at") or today_str) if new_rating is not None else None
+
+            resolved_rows.append((
+                matched_id,
+                track,
+                clean_track_title,
+                new_rating,
+                is_title,
+                track_type,
+                last_scored_at,
+            ))
+
+        if target_album_id:
+            stale_ids = [eid for eid in existing_tracks_by_id if eid not in claimed_ids]
+            if stale_ids:
+                placeholders = ",".join("?" for _ in stale_ids)
+                cur.execute(f"DELETE FROM tracks WHERE album_id = ? AND id IN ({placeholders})", (target_album_id, *stale_ids))
+            if claimed_ids:
+                # Temporarily disambiguate titles on kept rows so renames/swaps never trip UNIQUE(album_id, title)
+                c_placeholders = ",".join("?" for _ in claimed_ids)
+                cur.execute(
+                    f"UPDATE tracks SET title = '__pending_' || id || '__' || title WHERE album_id = ? AND id IN ({c_placeholders})",
+                    (target_album_id, *claimed_ids),
                 )
-            )
+
+        for idx, (matched_id, track, clean_track_title, new_rating, is_title, track_type, last_scored_at) in enumerate(resolved_rows, start=1):
+            t_num = track.get("track_number", idx)
+            t_notes = track.get("notes")
+            if matched_id is not None:
+                cur.execute(
+                    """
+                    UPDATE tracks
+                    SET track_number = ?, title = ?, rating = ?, is_title_track = ?,
+                        track_type = ?, notes = ?, last_scored_at = ?
+                    WHERE id = ?
+                    """,
+                    (t_num, clean_track_title, new_rating, is_title, track_type, t_notes, last_scored_at, matched_id),
+                )
+            else:
+                cur.execute(
+                    """
+                    INSERT OR IGNORE INTO tracks 
+                    (album_id, track_number, title, rating, is_title_track, track_type, notes, last_scored_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        saved_album_id,
+                        t_num,
+                        clean_track_title,
+                        new_rating,
+                        is_title,
+                        track_type,
+                        t_notes,
+                        last_scored_at,
+                    )
+                )
 
         # Automatically graduate / remove prospective artist from watchlist upon saving
         graduate_watchlist_artist(conn, artist_name)
@@ -782,7 +860,7 @@ def get_full_catalog_json_data() -> Dict[str, Any]:
 _RESTORE_TABLE_SPECS = (
     ("artists", ("id", "name", "debut_year", "generation", "status", "artist_type", "parent_groups"), ("name",)),
     ("albums", ("id", "artist_id", "title", "release_date", "album_type", "mb_release_group_id"), ("artist_id", "title")),
-    ("tracks", ("id", "album_id", "track_number", "title", "rating", "is_title_track", "track_type", "notes"), ("album_id", "title")),
+    ("tracks", ("id", "album_id", "track_number", "title", "rating", "is_title_track", "track_type", "notes", "last_scored_at"), ("album_id", "title")),
     ("artist_members", ("id", "group_id", "member_name", "solo_artist_id", "display_order", "is_former"), ("group_id", "member_name")),
     ("artist_watchlist", ("id", "name", "artist_type", "generation", "status", "parent_groups", "members", "predicted_score", "predicted_hits", "predicted_total", "predicted_tracks_json", "predicted_at", "date_added", "notes"), ("name",)),
 )
@@ -1210,6 +1288,7 @@ def get_filtered_tracks(
                 t.is_title_track,
                 t.track_type,
                 t.notes,
+                t.last_scored_at,
                 al.id AS album_id,
                 al.title AS album_title,
                 al.release_date,
@@ -1462,7 +1541,23 @@ def update_single_track_rating(track_id: int, rating: Optional[float]) -> bool:
     """
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute("UPDATE tracks SET rating = ? WHERE id = ?", (rating, track_id))
+        cur.execute("SELECT rating, last_scored_at FROM tracks WHERE id = ?", (track_id,))
+        row = cur.fetchone()
+        if not row:
+            return False
+
+        old_rating = row["rating"]
+        if rating is None:
+            new_scored_at = None
+        elif old_rating == rating:
+            new_scored_at = row["last_scored_at"]
+        else:
+            new_scored_at = date.today().isoformat()
+
+        cur.execute(
+            "UPDATE tracks SET rating = ?, last_scored_at = ? WHERE id = ?",
+            (rating, new_scored_at, track_id),
+        )
         conn.commit()
         return cur.rowcount > 0
 
@@ -1774,7 +1869,9 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
             "canon_rated_tracks": 0,
             "rating_sum": 0.0,
             "fives": 0,
+            "four_halves": 0,
             "fours": 0,
+            "three_halves": 0,
             "threes": 0,
             "skips": 0
         })
@@ -1791,7 +1888,9 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
         group_perfect = 0
 
         fives = 0
+        four_halves = 0
         fours = 0
+        three_halves = 0
         threes = 0
         skips = 0
 
@@ -1824,7 +1923,7 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
                 total_rated += 1
                 overall_rating_sum += r
 
-                bucket = int(r)
+                bucket = round(r * 2) / 2.0
                 dist_rows[bucket] += 1
 
                 if r >= 5.0:
@@ -1832,10 +1931,18 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
                         stat["fives"] += 1
                     fives += 1
                     overall_perfect += 1
+                elif r >= 4.5:
+                    if is_own:
+                        stat["four_halves"] += 1
+                    four_halves += 1
                 elif r >= 4.0:
                     if is_own:
                         stat["fours"] += 1
                     fours += 1
+                elif r >= 3.5:
+                    if is_own:
+                        stat["three_halves"] += 1
+                    three_halves += 1
                 elif r >= 3.0:
                     if is_own:
                         stat["threes"] += 1
@@ -1845,14 +1952,14 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
                         stat["skips"] += 1
                     skips += 1
 
-                if r >= 3.0:
+                if r >= 3.5:
                     playable_tracks += 1
 
                 ttype = row["track_type"]
                 if is_own and ttype == "core":
                     group_rated += 1
                     group_rating_sum += r
-                    if r >= 3.0:
+                    if r >= 3.5:
                         group_playable += 1
                     if r == 5.0:
                         group_perfect += 1
@@ -1861,20 +1968,22 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
                 if is_title == 1:
                     t_cnt += 1
                     t_rating_sum += r
-                    if r >= 3.0:
+                    if r >= 3.5:
                         t_play += 1
                     if r == 5.0:
                         t_perfect += 1
                 elif ttype in ("core", "solo", "unit"):
                     b_cnt += 1
                     b_rating_sum += r
-                    if r >= 3.0:
+                    if r >= 3.5:
                         b_play += 1
                     if r == 5.0:
                         b_perfect += 1
 
         cum_fives = 0
+        cum_four_halves = 0
         cum_fours = 0
+        cum_three_halves = 0
         cum_threes = 0
         cum_skips = 0
         cum_rated = 0
@@ -1884,7 +1993,9 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
             a["is_advance_single"] = bool(a["is_advance_single"])
             c_stat = canon_album_stats.get(a["album_id"], {})
             cum_fives += c_stat.get("fives") or 0
+            cum_four_halves += c_stat.get("four_halves") or 0
             cum_fours += c_stat.get("fours") or 0
+            cum_three_halves += c_stat.get("three_halves") or 0
             cum_threes += c_stat.get("threes") or 0
             cum_skips += c_stat.get("skips") or 0
             cum_rated += c_stat.get("canon_rated_tracks") or 0
@@ -1897,7 +2008,9 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
                 threes=cum_threes,
                 skips=cum_skips,
                 total_tracks=cum_rated,
-                avg_rating=running_avg
+                avg_rating=running_avg,
+                four_halves=cum_four_halves,
+                three_halves=cum_three_halves,
             )
             a["cumulative_qwar"] = running_qwar["compacted_qwar"]
             a["cumulative_legacy_qwar"] = running_qwar["legacy_qwar"]
@@ -1935,12 +2048,12 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
             "bside_perfect": b_perfect,
         }
 
-        # Rating Distribution Histogram (Floored to whole numbers: 5★, 4★, 3★, 2★, 1★)
+        # Rating Distribution Histogram (Half-step bins: 5.0★ down to 1.0★)
         histogram = []
-        for step in [5, 4, 3, 2, 1]:
+        for step in [5.0, 4.5, 4.0, 3.5, 3.0, 2.5, 2.0, 1.5, 1.0]:
             c = dist_rows.get(step, 0)
             pct = round((c / total_rated * 100), 1) if total_rated > 0 else 0.0
-            histogram.append({"rating": f"{step}★", "count": c, "pct": pct})
+            histogram.append({"rating": f"{step:.1f}★", "count": c, "pct": pct})
 
         # 3. Top-rated albums
         cur.execute("""
@@ -1991,7 +2104,9 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
             threes=threes,
             skips=skips,
             total_tracks=total_rated,
-            avg_rating=overall_avg
+            avg_rating=overall_avg,
+            four_halves=four_halves,
+            three_halves=three_halves,
         )
 
         return {
@@ -2076,7 +2191,9 @@ def calculate_qwar_metrics(
     threes: int, 
     skips: int, 
     total_tracks: int, 
-    avg_rating: float
+    avg_rating: float,
+    four_halves: int = 0,
+    three_halves: int = 0,
 ) -> Dict[str, float]:
     """Computes Quality-Weighted WAR (Q-WAR) metrics and listening density.
 
@@ -2095,18 +2212,22 @@ def calculate_qwar_metrics(
          over deep discographies.
 
     Raw point weights per tier:
-    - 5★ (Flawless): +3.0 pts
-    - 4★ (Great): +1.5 pts
-    - 3★ (Solid Playable): +0.5 pts
-    - Skips (<3★): -0.25 pts
+    - 5.0★ (Flawless): +3.0 pts
+    - 4.5★ (Near-Flawless): +2.25 pts
+    - 4.0★ (Great): +1.5 pts
+    - 3.5★ (Good): +1.0 pts
+    - 3.0★ (Solid Playable): +0.5 pts
+    - Skips (<3.0★): -0.25 pts
 
     Args:
         fives: Count of tracks rated 5.0.
-        fours: Count of tracks rated 4.0 - 4.9.
-        threes: Count of tracks rated 3.0 - 3.9.
+        fours: Count of tracks rated 4.0 - 4.4.
+        threes: Count of tracks rated 3.0 - 3.4.
         skips: Count of rated tracks rated < 3.0.
         total_tracks: Total rated substantive tracks.
         avg_rating: Overall average track rating.
+        four_halves: Count of tracks rated 4.5 - 4.9.
+        three_halves: Count of tracks rated 3.5 - 3.9.
 
     Returns:
         Dict[str, float]: Dictionary containing:
@@ -2122,7 +2243,14 @@ def calculate_qwar_metrics(
         }
 
     # Raw point allocation per track tier
-    raw_points = (3.0 * fives) + (1.5 * fours) + (0.5 * threes) - (0.25 * skips)
+    raw_points = (
+        (3.0 * fives)
+        + (2.25 * four_halves)
+        + (1.5 * fours)
+        + (1.0 * three_halves)
+        + (0.5 * threes)
+        - (0.25 * skips)
+    )
     if raw_points <= 0:
         return {
             "compacted_qwar": 0.0,
@@ -2229,14 +2357,16 @@ def get_all_artists_summary() -> List[Dict[str, Any]]:
                 SUM(tr.rating) AS overall_rating_sum,
                 ROUND(AVG(tr.rating), 2) AS overall_avg,
                 ROUND(AVG(CASE WHEN COALESCE(tr.track_type, 'core') = 'core' THEN tr.rating END), 2) AS group_avg,
-                COUNT(CASE WHEN tr.rating >= 3.0 THEN 1 END) AS playable_tracks,
+                COUNT(CASE WHEN tr.rating >= 3.5 THEN 1 END) AS playable_tracks,
                 COUNT(CASE WHEN tr.rating >= 5.0 THEN 1 END) AS overall_perfect,
                 COUNT(CASE WHEN tr.rating >= 5.0 AND COALESCE(tr.track_type, 'core') = 'core' THEN 1 END) AS group_perfect,
                 
                 -- Tier breakdowns for Q-WAR calculation
                 COUNT(CASE WHEN tr.rating >= 5.0 THEN 1 END) AS fives,
-                COUNT(CASE WHEN tr.rating >= 4.0 AND tr.rating < 5.0 THEN 1 END) AS fours,
-                COUNT(CASE WHEN tr.rating >= 3.0 AND tr.rating < 4.0 THEN 1 END) AS threes,
+                COUNT(CASE WHEN tr.rating >= 4.5 AND tr.rating < 5.0 THEN 1 END) AS four_halves,
+                COUNT(CASE WHEN tr.rating >= 4.0 AND tr.rating < 4.5 THEN 1 END) AS fours,
+                COUNT(CASE WHEN tr.rating >= 3.5 AND tr.rating < 4.0 THEN 1 END) AS three_halves,
+                COUNT(CASE WHEN tr.rating >= 3.0 AND tr.rating < 3.5 THEN 1 END) AS threes,
                 COUNT(CASE WHEN tr.rating IS NOT NULL AND tr.rating < 3.0 THEN 1 END) AS skips,
 
                 -- Title Track vs. B-Side splits (matching get_artist_summary_metrics)
@@ -2306,7 +2436,9 @@ def get_all_artists_summary() -> List[Dict[str, Any]]:
             playable = r["playable_tracks"] or 0
             overall_perfect = r["overall_perfect"] or 0
             fives = r["fives"] or 0
+            four_halves = r["four_halves"] or 0
             fours = r["fours"] or 0
+            three_halves = r["three_halves"] or 0
             threes = r["threes"] or 0
             skips = r["skips"] or 0
             title_count = r["title_count"] or 0
@@ -2323,13 +2455,17 @@ def get_all_artists_summary() -> List[Dict[str, Any]]:
                     if dr is not None:
                         total_rated += 1
                         overall_rating_sum += dr
-                        if dr >= 3.0:
+                        if dr >= 3.5:
                             playable += 1
                         if dr >= 5.0:
                             overall_perfect += 1
                             fives += 1
+                        elif dr >= 4.5:
+                            four_halves += 1
                         elif dr >= 4.0:
                             fours += 1
+                        elif dr >= 3.5:
+                            three_halves += 1
                         elif dr >= 3.0:
                             threes += 1
                         else:
@@ -2370,7 +2506,9 @@ def get_all_artists_summary() -> List[Dict[str, Any]]:
                 threes=threes,
                 skips=skips,
                 total_tracks=total_rated,
-                avg_rating=overall_avg
+                avg_rating=overall_avg,
+                four_halves=four_halves,
+                three_halves=three_halves,
             )
 
             # Parent groups for soloists

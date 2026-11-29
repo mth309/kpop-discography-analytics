@@ -703,6 +703,70 @@ class TestCoreInvariants(unittest.TestCase):
         finally:
             database.delete_watchlist_artist(wl_id)
 
+    def test_last_scored_at_lifecycle_and_preservation(self):
+        """last_scored_at must stamp on new/changed ratings, preserve on metadata edits, and clear on unrate."""
+        from datetime import date
+        today_str = date.today().isoformat()
+        database.init_db()
+        try:
+            album_id = database.commit_album_payload({
+                "artist": "__TestScoredDateArtist__",
+                "title": "Scored EP",
+                "release_date": "2024-05-01",
+                "album_type": "EP",
+                "tracks": [
+                    {"track_number": 1, "title": "Rated Track", "rating": 4.5, "is_title_track": True, "track_type": "core"},
+                    {"track_number": 2, "title": "Unrated Track", "rating": None, "is_title_track": False, "track_type": "core"},
+                ],
+            })
+            alb = database.get_album_details(album_id)
+            t1, t2 = alb["tracks"][0], alb["tracks"][1]
+            self.assertEqual(t1["last_scored_at"], today_str)
+            self.assertIsNone(t2["last_scored_at"])
+
+            # Backdate t1.last_scored_at to simulate an older rating
+            with database.get_connection() as conn:
+                conn.execute("UPDATE tracks SET last_scored_at = '2025-01-15' WHERE id = ?", (t1["id"],))
+                conn.commit()
+
+            # 1. Re-saving album with unchanged rating must preserve '2025-01-15' even if title/notes change
+            database.commit_album_payload({
+                "artist": "__TestScoredDateArtist__",
+                "title": "Scored EP (Updated)",
+                "release_date": "2024-05-01",
+                "album_type": "EP",
+                "tracks": [
+                    {"id": t1["id"], "track_number": 1, "title": "Rated Track Renamed", "rating": 4.5, "is_title_track": True, "track_type": "core", "notes": "edited note"},
+                    {"id": t2["id"], "track_number": 2, "title": "Unrated Track", "rating": 3.5, "is_title_track": False, "track_type": "core"},
+                ],
+            }, album_id=album_id)
+            alb2 = database.get_album_details(album_id)
+            self.assertEqual(alb2["tracks"][0]["id"], t1["id"])
+            self.assertEqual(alb2["tracks"][1]["id"], t2["id"])
+            self.assertEqual(alb2["tracks"][0]["last_scored_at"], "2025-01-15")
+            self.assertEqual(alb2["tracks"][1]["last_scored_at"], today_str)
+
+            # 2. Inline rating endpoint: same rating preserves, new rating updates, None clears
+            t1_new_id = alb2["tracks"][0]["id"]
+            database.update_single_track_rating(t1_new_id, 4.5)
+            self.assertEqual(database.get_album_details(album_id)["tracks"][0]["last_scored_at"], "2025-01-15")
+
+            database.update_single_track_rating(t1_new_id, 5.0)
+            self.assertEqual(database.get_album_details(album_id)["tracks"][0]["last_scored_at"], today_str)
+
+            database.update_single_track_rating(t1_new_id, None)
+            self.assertIsNone(database.get_album_details(album_id)["tracks"][0]["last_scored_at"])
+
+            # 3. Verify app.update_track_rating endpoint returns last_scored_at without NameError
+            api_res = app.update_track_rating(t1_new_id, app.TrackScoreUpdate(rating=4.0))
+            self.assertEqual(api_res["status"], "updated")
+            self.assertEqual(api_res["rating"], 4.0)
+            self.assertEqual(api_res["last_scored_at"], today_str)
+        finally:
+            with database.get_connection() as conn:
+                conn.execute("DELETE FROM artists WHERE name = '__TestScoredDateArtist__'")
+                conn.commit()
+
 
 if __name__ == "__main__":
     unittest.main()

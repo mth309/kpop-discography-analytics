@@ -1413,6 +1413,7 @@ function populateForm(data, existingAlbumId) {
 
   (data.tracks || []).forEach((track, index) => {
     const tr = createTrackRowElement({
+      id: track.id ?? null,
       trackNumber: track.track_number || (index + 1),
       title: track.title,
       rating: track.rating,
@@ -1437,6 +1438,7 @@ function populateForm(data, existingAlbumId) {
 }
 
 function createTrackRowElement({
+  id = null,
   trackNumber = 1,
   title = "",
   rating = null,
@@ -1447,6 +1449,7 @@ function createTrackRowElement({
 } = {}) {
   const tr = document.createElement("tr");
   tr.className = "hover:bg-slate-800/50";
+  if (id !== null && id !== undefined) tr.dataset.trackId = String(id);
   const currentScore = (rating !== null && rating !== undefined) ? parseFloat(rating).toFixed(1) : "";
   const typeVal = trackType || "core";
 
@@ -1569,6 +1572,7 @@ async function saveToDatabase() {
       const notesVal = notesEl ? notesEl.value.trim() : null;
 
       finalTracks.push({
+        id: row.dataset.trackId ? parseInt(row.dataset.trackId, 10) : null,
         track_number: seq++,
         title: titleVal,
         rating: ratingVal ? parseFloat(ratingVal) : null,
@@ -1690,7 +1694,9 @@ function getReleaseDateCutoffs() {
   const d60Str = `${d60.getFullYear()}-${String(d60.getMonth() + 1).padStart(2, '0')}-${String(d60.getDate()).padStart(2, '0')}`;
   const d6m = new Date(now.getFullYear(), now.getMonth() - 6, now.getDate());
   const d6mStr = `${d6m.getFullYear()}-${String(d6m.getMonth() + 1).padStart(2, '0')}-${String(d6m.getDate()).padStart(2, '0')}`;
-  return { currentYearStr, prevYearStr, d60Str, d6mStr };
+  const d1y = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
+  const d1yStr = `${d1y.getFullYear()}-${String(d1y.getMonth() + 1).padStart(2, '0')}-${String(d1y.getDate()).padStart(2, '0')}`;
+  return { currentYearStr, prevYearStr, d60Str, d6mStr, d1yStr };
 }
 
 function matchesReleaseDateFilter(releaseDate, dateFilter, cutoffs) {
@@ -1700,6 +1706,16 @@ function matchesReleaseDateFilter(releaseDate, dateFilter, cutoffs) {
   if (dateFilter === "6m") return releaseDate >= cutoffs.d6mStr;
   if (dateFilter === "current_year") return releaseDate.startsWith(cutoffs.currentYearStr);
   if (dateFilter === "prev_year") return releaseDate.startsWith(cutoffs.prevYearStr);
+  return true;
+}
+
+function matchesScoredDateFilter(scoredDate, dateFilter, cutoffs) {
+  if (dateFilter === "scored_none") return !scoredDate;
+  if (!scoredDate) return false;
+  if (dateFilter === "scored_60d") return scoredDate >= cutoffs.d60Str;
+  if (dateFilter === "scored_6m") return scoredDate >= cutoffs.d6mStr;
+  if (dateFilter === "scored_stale_6m") return scoredDate < cutoffs.d6mStr;
+  if (dateFilter === "scored_stale_1y") return scoredDate < cutoffs.d1yStr;
   return true;
 }
 
@@ -1716,7 +1732,11 @@ function renderFilteredAlbums() {
 
   const filtered = allAlbumsData.filter(item => {
     if (artist && item.artist !== artist) return false;
-    if (albumType && item.album_type !== albumType) return false;
+    if (albumType === "EP_LP") {
+      if (item.album_type !== "EP" && item.album_type !== "LP") return false;
+    } else if (albumType && item.album_type !== albumType) {
+      return false;
+    }
     if (!matchesReleaseDateFilter(item.release_date, dateFilter, cutoffs)) return false;
 
     if (search) {
@@ -1726,14 +1746,14 @@ function renderFilteredAlbums() {
     }
 
     const score = item.avg_rating !== null && item.avg_rating !== undefined ? parseFloat(item.avg_rating) : null;
-    if (rating === "5.0" && score !== 5.0) {
-      return false;
-    } else if (rating === "4.0" && (score === null || score < 4.0)) {
-      return false;
-    } else if (rating === "3.0" && (score === null || score < 3.0)) {
-      return false;
-    } else if (rating === "unrated" && score !== null) {
-      return false;
+    if (rating === "gte_4.5") {
+      if (score === null || score < 4.5) return false;
+    } else if (rating === "4.0_4.5") {
+      if (score === null || score < 4.0 || score >= 4.5) return false;
+    } else if (rating === "3.5_4.0") {
+      if (score === null || score < 3.5 || score >= 4.0) return false;
+    } else if (rating === "lt_3.5") {
+      if (score === null || score >= 3.5) return false;
     }
 
     return true;
@@ -2205,11 +2225,15 @@ async function renderAnalytics() {
     const histContainer = document.getElementById("histogram-bars-container");
     
     const scoreColors = {
-      "5★": { bar: "bg-purple-500", text: "text-purple-400" },
-      "4★": { bar: "bg-indigo-500", text: "text-indigo-400" },
-      "3★": { bar: "bg-sky-500", text: "text-sky-400" },
-      "2★": { bar: "bg-teal-500", text: "text-teal-400" },
-      "1★": { bar: "bg-slate-600", text: "text-slate-400" }
+      "5.0★": { bar: "bg-purple-500", text: "text-purple-400" },
+      "4.5★": { bar: "bg-fuchsia-500", text: "text-fuchsia-400" },
+      "4.0★": { bar: "bg-indigo-500", text: "text-indigo-400" },
+      "3.5★": { bar: "bg-blue-500", text: "text-blue-400" },
+      "3.0★": { bar: "bg-sky-500", text: "text-sky-400" },
+      "2.5★": { bar: "bg-cyan-500", text: "text-cyan-400" },
+      "2.0★": { bar: "bg-teal-500", text: "text-teal-400" },
+      "1.5★": { bar: "bg-slate-500", text: "text-slate-400" },
+      "1.0★": { bar: "bg-slate-600", text: "text-slate-500" }
     };
 
     if (histContainer && data.histogram) {
@@ -2217,7 +2241,7 @@ async function renderAnalytics() {
         const conf = scoreColors[row.rating] || { bar: "bg-slate-500", text: "text-slate-400" };
         return `
           <div class="flex items-center gap-2 text-xs">
-            <span class="w-7 font-mono font-bold ${conf.text} text-right">${row.rating}</span>
+            <span class="w-9 shrink-0 font-mono font-bold ${conf.text} text-right">${row.rating}</span>
             <div class="flex-1 bg-slate-900 rounded-full h-2 overflow-hidden border border-slate-800/80">
               <div class="${conf.bar} h-full rounded-full transition-all duration-300" style="width: ${row.pct}%"></div>
             </div>
@@ -2883,19 +2907,23 @@ function applyFilters() {
       if (tType !== trackTypeFilter) return false;
     }
 
-    // Release Date filter logic
-    if (!matchesReleaseDateFilter(t.release_date, dateFilter, cutoffs)) return false;
+    // Dual-purpose Date filter logic (Release Date OR Scored On)
+    if (dateFilter.startsWith("scored_")) {
+      if (!matchesScoredDateFilter(t.last_scored_at, dateFilter, cutoffs)) return false;
+    } else {
+      if (!matchesReleaseDateFilter(t.release_date, dateFilter, cutoffs)) return false;
+    }
 
     // Rating Filter Logic
-    if (rating === "half_step") {
-      if (t.rating === null || t.rating === undefined) return false;
-      if (Math.abs((t.rating % 1) - 0.5) > 0.01) return false;
-    } else if (rating === "5.0" && t.rating !== 5.0) {
-      return false;
-    } else if (rating === "4.0" && (t.rating === null || t.rating < 4.0)) {
-      return false;
-    } else if (rating === "unrated" && t.rating !== null) {
-      return false;
+    if (rating === "hits") {
+      if (t.rating === null || t.rating === undefined || t.rating < 3.5) return false;
+    } else if (rating === "non_hits") {
+      if (t.rating === null || t.rating === undefined || t.rating > 3.0) return false;
+    } else if (rating === "unrated") {
+      if (t.rating !== null && t.rating !== undefined) return false;
+    } else if (rating.startsWith("exact:")) {
+      const target = parseFloat(rating.slice(6));
+      if (t.rating === null || t.rating === undefined || Math.abs(t.rating - target) > 0.01) return false;
     }
 
     if (search) {
@@ -2931,7 +2959,7 @@ function renderFilteredTracks(tracks) {
 
   const tbody = document.getElementById("library-tracks-tbody");
   if (tracks.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-slate-500">No tracks match your filter criteria.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-slate-500">No tracks match your filter criteria.</td></tr>`;
     return;
   }
 
@@ -2971,6 +2999,7 @@ function renderFilteredTracks(tracks) {
           </button>
         </td>
         <td class="py-2.5 px-3 font-mono text-slate-500">${t.release_date || 'No Date'}</td>
+        <td class="py-2.5 px-3 font-mono text-slate-500">${t.last_scored_at || '—'}</td>
         <td class="py-2.5 px-3 text-slate-400 italic">${escapeHtml(t.notes || '')}</td>
       </tr>
     `;
@@ -3006,11 +3035,13 @@ async function updateSingleTrackRating(trackId, selectEl) {
     });
 
     if (!res.ok) throw new Error("Failed to save track rating");
+    const data = await res.json();
 
     // Keep local cache in sync so active filters don't desynchronize
     const track = allTracksData.find(t => t.track_id === trackId);
     if (track) {
       track.rating = newRating;
+      track.last_scored_at = data.last_scored_at || null;
     }
 
     // Quietly refresh album summaries in the background so album avg scores stay accurate
@@ -3317,7 +3348,8 @@ function renderTierList(type = 'group', artists = []) {
   const buckets = { S: [], A: [], B: [], C: [], D: [], P: [] };
 
   artists.forEach(item => {
-    const score = computeTierCompositeScore(item);
+    const rawScore = computeTierCompositeScore(item);
+    const score = Math.round(rawScore * 10) / 10;
     const ratedTracks = Number(item.total_rated_tracks) || 0;
     let tierKey = 'D';
     if (ratedTracks < TIER_LIST_CONFIG.minRatedTracks) {
@@ -3331,12 +3363,12 @@ function renderTierList(type = 'group', artists = []) {
     } else if (score >= thresholds.C) {
       tierKey = 'C';
     }
-    buckets[tierKey].push({ ...item, _tierComposite: score });
+    buckets[tierKey].push({ ...item, _tierComposite: score, _tierCompositeRaw: rawScore });
   });
 
   Object.keys(buckets).forEach(k => {
     buckets[k].sort((a, b) => {
-      if (b._tierComposite !== a._tierComposite) return b._tierComposite - a._tierComposite;
+      if (b._tierCompositeRaw !== a._tierCompositeRaw) return b._tierCompositeRaw - a._tierCompositeRaw;
       return (a.artist || '').localeCompare(b.artist || '');
     });
   });

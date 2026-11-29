@@ -1,3 +1,4 @@
+import math
 import os
 import tempfile
 import unittest
@@ -193,6 +194,90 @@ class TestAnalyticsMath(unittest.TestCase):
         self.assertEqual(dash["albums"][0]["album_title"], "First LP")
         self.assertEqual(dash["albums"][0]["avg_score"], 4.0)
         self.assertEqual(dash["albums"][0]["rated_tracks"], 3)
+
+    def test_qwar_half_step_interpolation_weights(self):
+        """4.5★ (+2.25) and 3.5★ (+1.0) must be weighted smoothly while <3.0★ stays at -0.25."""
+        # 12 tracks so sample gate = 1.0, avg = 4.0 so quality_multiplier = 1.0
+        # 6x 4.5★ (+13.5) + 6x 3.5★ (+6.0) = 19.5 raw_points
+        res = database.calculate_qwar_metrics(
+            fives=0,
+            four_halves=6,
+            fours=0,
+            three_halves=6,
+            threes=0,
+            skips=0,
+            total_tracks=12,
+            avg_rating=4.0,
+        )
+        self.assertAlmostEqual(res["legacy_qwar"], round(19.5, 2), places=2)
+        self.assertAlmostEqual(res["qwar_per_track"], round(19.5 / 12.0, 2), places=2)
+        self.assertAlmostEqual(res["compacted_qwar"], round(math.sqrt(19.5) * 10.0, 1), places=1)
+
+        # Verify all skips (<3.0★) share the same -0.25 penalty
+        # 11x 5.0★ (+33.0) + 1x skip (-0.25) = 32.75 raw_points
+        res_skip = database.calculate_qwar_metrics(
+            fives=11,
+            four_halves=0,
+            fours=0,
+            three_halves=0,
+            threes=0,
+            skips=1,
+            total_tracks=12,
+            avg_rating=4.0,
+        )
+        self.assertAlmostEqual(res_skip["legacy_qwar"], 32.75, places=2)
+
+    def test_half_step_hit_rate_and_9_bin_histogram_parity(self):
+        """Hit rate must use >= 3.5, histogram must have 9 half-step bins, and Deep Dive must match Dashboard."""
+        with database.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("DELETE FROM artists WHERE name = 'HalfStepGroup'")
+            cur.execute("INSERT INTO artists (name, artist_type, debut_year) VALUES ('HalfStepGroup', 'group', 2023)")
+            grp_id = cur.lastrowid
+            cur.execute("INSERT INTO albums (artist_id, title, album_type, release_date) VALUES (?, 'Half EP', 'EP', '2024-06-01')", (grp_id,))
+            alb_id = cur.lastrowid
+            ratings = [
+                (1, 'T1', 5.0, 1),
+                (2, 'T2', 4.5, 1),
+                (3, 'T3', 4.0, 0),
+                (4, 'T4', 3.5, 0),
+                (5, 'T5', 3.0, 0),  # 3.0 must NOT count as hit (>= 3.5)
+                (6, 'T6', 2.5, 0),
+                (7, 'T7', 1.5, 0),
+                (8, 'T8', 1.0, 0),
+            ]
+            for num, title, rating, is_title in ratings:
+                cur.execute(
+                    "INSERT INTO tracks (album_id, title, track_number, track_type, rating, is_title_track) VALUES (?, ?, ?, 'core', ?, ?)",
+                    (alb_id, title, num, rating, is_title),
+                )
+            conn.commit()
+
+        deep = database.get_artist_summary_metrics("HalfStepGroup")
+        dash = next(d for d in database.get_all_artists_summary() if d["artist"] == "HalfStepGroup")
+
+        # 4 hits out of 8 tracks (5.0, 4.5, 4.0, 3.5) -> 50.0%
+        self.assertEqual(deep["overall_hit_rate"], 50.0)
+        self.assertEqual(deep["group_hit_rate"], 50.0)
+        self.assertEqual(deep["title_bsides"]["title_hit_rate"], 100.0)
+        # B-sides: 4.0, 3.5, 3.0, 2.5, 1.5, 1.0 -> 2/6 = 33.3%
+        self.assertEqual(deep["title_bsides"]["bside_hit_rate"], 33.3)
+        self.assertEqual(dash["overall_hit_rate"], deep["overall_hit_rate"])
+        self.assertAlmostEqual(dash["compacted_qwar"], deep["compacted_qwar"], places=2)
+        self.assertAlmostEqual(dash["qwar_per_track"], deep["qwar_per_track"], places=2)
+
+        # 9-bin histogram
+        hist = {h["rating"]: h["count"] for h in deep["histogram"]}
+        self.assertEqual(
+            list(hist.keys()),
+            ["5.0★", "4.5★", "4.0★", "3.5★", "3.0★", "2.5★", "2.0★", "1.5★", "1.0★"],
+        )
+        self.assertEqual(hist["4.5★"], 1)
+        self.assertEqual(hist["3.5★"], 1)
+        self.assertEqual(hist["2.5★"], 1)
+        self.assertEqual(hist["2.0★"], 0)
+        self.assertEqual(hist["1.5★"], 1)
+        self.assertEqual(hist["1.0★"], 1)
 
 
 if __name__ == "__main__":
