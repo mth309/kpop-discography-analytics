@@ -3375,9 +3375,14 @@ function renderTierList(type = 'group', artists = []) {
 
   if (summaryEl) {
     const rankedCount = artists.length - buckets.P.length;
-    summaryEl.textContent = buckets.P.length > 0
+    const summaryText = buckets.P.length > 0
       ? `(${rankedCount} ranked · ${buckets.P.length} provisional)`
       : `(${rankedCount} ranked)`;
+    const hasDisbanded = artists.some(a => (a.status || 'Active') === 'Disbanded');
+    const disbandedLegend = hasDisbanded
+      ? ` <span class="ml-2 inline-flex items-center px-2 py-0.5 rounded-md bg-zinc-700/60 border border-slate-700/80 text-[11px] font-medium text-slate-200 align-middle" title="Shaded pills indicate disbanded artists">Disbanded</span>`
+      : '';
+    summaryEl.innerHTML = `${summaryText}${disbandedLegend}`;
   }
 
   if (artists.length === 0) {
@@ -3409,14 +3414,20 @@ function renderTierList(type = 'group', artists = []) {
           const scoreStr = a._tierComposite.toFixed(1);
           const qwarStr = (Number(a.compacted_qwar) || 0).toFixed(1);
           const rateStr = (Number(a.qwar_per_track) || 0).toFixed(2);
-          const title = `${a.artist} — Composite: ${scoreStr} (Q-WAR: ${qwarStr}, Rate: ${rateStr}, Rated: ${a.total_rated_tracks || 0} trk)`;
+          const isDisbanded = (a.status || 'Active') === 'Disbanded';
+          const statusSuffix = isDisbanded ? ' [Disbanded]' : '';
+          const title = `${a.artist}${statusSuffix} — Composite: ${scoreStr} (Q-WAR: ${qwarStr}, Rate: ${rateStr}, Rated: ${a.total_rated_tracks || 0} trk)`;
+          const pillToneCls = isDisbanded
+            ? 'bg-zinc-700/60 hover:bg-zinc-700/90 text-slate-200'
+            : 'bg-slate-900 hover:bg-slate-800 text-slate-300';
+          const scoreToneCls = isDisbanded ? 'text-zinc-300' : 'text-slate-400';
           return `
             <button type="button"
                     onclick="jumpToSingleArtist('${escapeJsArg(a.artist)}')"
                     title="${escapeHtml(title)}"
-                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-700/80 hover:border-indigo-500/60 text-xs font-medium text-slate-300 transition shadow-sm">
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md ${pillToneCls} border border-slate-700/80 hover:border-indigo-500/60 text-xs font-medium transition shadow-sm">
               <span>${escapeHtml(a.artist)}</span>
-              <span class="text-[10px] font-mono text-slate-400">${scoreStr}</span>
+              <span class="text-[10px] font-mono ${scoreToneCls}">${scoreStr}</span>
             </button>
           `;
         }).join('')
