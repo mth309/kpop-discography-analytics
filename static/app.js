@@ -43,7 +43,16 @@ let currentArtistSummaryData = null; // Cache for snappy re-renders on toggle
 // Q-WAR BENCHMARK THRESHOLDS & SCALE CONFIGURATION
 // Used for the linear milestone bars and tier markers on the Deep Dive page.
 // ============================================================================
+let currentHitThreshold = 3.5;
+let currentRookieGateTracks = 12;
+
 const QWAR_BENCHMARKS = {
+  mode: 'auto',
+  resolved: null,
+  manual: {
+    catalogTotal: { maxScale: 140.0, good: 50.0, great: 80.0, ultimate: 110.0 },
+    qualityDensity: { maxScale: 2.5, good: 1.0, great: 1.4, ultimate: 2.0 }
+  },
   catalogTotal: {
     maxScale: 140.0,       // Upper bound for the 100% bar width
     good: 50.0,            // Below 50: Developing (Slate), 50+: Good (Emerald)
@@ -61,7 +70,11 @@ const QWAR_BENCHMARKS = {
 // Visual Tier List Thresholds (Geometric Mean Composite = sqrt(Q-WAR * (Rate * 50)))
 // Easily adjustable per entity type without touching rendering logic.
 const TIER_LIST_CONFIG = {
+  showTierList: true,
+  mode: 'auto',
   minRatedTracks: 12,      // Rookie gate matching Q-WAR provisional threshold
+  autoMinArtists: 8,
+  resolved: null,
   group: {
     S: 100.0,
     A: 85.0,
@@ -88,9 +101,14 @@ const TIER_ROW_PALETTE = [
   { key: 'P', label: 'TBD', bgHex: null, bgClass: 'bg-slate-700', textClass: 'text-slate-200', subLabel: '<12 trk' }
 ];
 
-// Category Leaderboards Thresholds (Backlog #3)
+// Category Leaderboards Thresholds (Backlog #3 & #22)
+const DEEP_DIVE_CONFIG = {
+  cards: ['qwar', 'score_hit', 'perfect_5', 'volume']
+};
+
 const CATEGORY_LEADERS_CONFIG = {
   topN: 5,
+  cards: ['perfect_rate', 'title_avg', 'bside_avg', 'best_album'],
   group: {
     minPerfectTracks: 12,
     minTitleTracks: 8,
@@ -628,6 +646,7 @@ function switchLibrarySubView(subview) {
   if (subview === 'explorer') {
     if (explorerBtn) explorerBtn.className = "px-3.5 py-1.5 rounded-md bg-indigo-600 text-white font-semibold transition";
     if (explorerPane) explorerPane.classList.remove("hidden");
+    dismissStatusBanner("save-status");
     switchLibraryView(currentLibraryView || 'artists');
   } else if (subview === 'watchlist') {
     if (watchlistBtn) watchlistBtn.className = "px-3.5 py-1.5 rounded-md bg-indigo-600 text-white font-semibold transition";
@@ -636,6 +655,14 @@ function switchLibrarySubView(subview) {
   } else if (subview === 'io') {
     if (ioBtn) ioBtn.className = "px-3.5 py-1.5 rounded-md bg-indigo-600 text-white font-semibold transition";
     if (ioPane) ioPane.classList.remove("hidden");
+    dismissStatusBanner("snapshot-status");
+    dismissStatusBanner("restore-status");
+    if (!document.getElementById("stc-sync-btn")?.disabled) {
+      dismissStatusBanner("stc-sync-status");
+    }
+    if (!document.getElementById("fetch-btn")?.disabled) {
+      dismissStatusBanner("fetch-status");
+    }
   }
 }
 
@@ -800,15 +827,87 @@ function initRestoreDropzone() {
 
 document.addEventListener("DOMContentLoaded", initRestoreDropzone);
 
+function closeRestorePreviewModal() {
+  document.getElementById("restore-preview-modal")?.classList.add("hidden");
+}
+
 async function triggerCatalogRestore() {
   if (!pendingRestoreFile) return;
 
-  const confirmed = window.confirm(
-    `Restore catalog from "${pendingRestoreFile.name}"?\n\n` +
-    `This will overwrite your current database (preserving original track IDs from the backup).\n` +
-    `A safety snapshot (pre_restore) will be created in backups/snapshots/ before any changes are made.`
-  );
-  if (!confirmed) return;
+  const btn = document.getElementById("restore-submit-btn");
+  const statusDiv = document.getElementById("restore-status");
+  if (btn) {
+    btn.disabled = true;
+    btn.classList.add("opacity-60", "cursor-not-allowed");
+    btn.textContent = "Inspecting backup...";
+  }
+  if (statusDiv) {
+    statusDiv.className = "hidden text-xs";
+    statusDiv.innerHTML = "";
+  }
+
+  try {
+    const res = await fetch(`/api/restore/preview?filename=${encodeURIComponent(pendingRestoreFile.name)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: pendingRestoreFile
+    });
+    const preview = await res.json();
+    if (!res.ok) {
+      throw new Error(preview.detail || "Preview failed");
+    }
+
+    const fnEl = document.getElementById("restore-preview-filename");
+    if (fnEl) fnEl.textContent = `${pendingRestoreFile.name} (${String(preview.format || "").toUpperCase()})`;
+
+    const warnEl = document.getElementById("restore-preview-older-warning");
+    if (warnEl) warnEl.classList.toggle("hidden", !preview.appears_older);
+
+    const curC = preview.current_counts || {};
+    const incC = preview.incoming_counts || {};
+    const curCountsEl = document.getElementById("restore-preview-cur-counts");
+    const incCountsEl = document.getElementById("restore-preview-inc-counts");
+    if (curCountsEl) curCountsEl.textContent = `${curC.artists ?? 0} art · ${curC.albums ?? 0} alb · ${curC.tracks ?? 0} trk`;
+    if (incCountsEl) incCountsEl.textContent = `${incC.artists ?? 0} art · ${incC.albums ?? 0} alb · ${incC.tracks ?? 0} trk`;
+
+    const curDateEl = document.getElementById("restore-preview-cur-date");
+    const incDateEl = document.getElementById("restore-preview-inc-date");
+    if (curDateEl) curDateEl.textContent = `Latest score: ${preview.current_max_scored_at || "None"}`;
+    if (incDateEl) incDateEl.textContent = `Latest score: ${preview.incoming_max_scored_at || "None"}`;
+
+    const diffEl = document.getElementById("restore-preview-diff");
+    if (diffEl) {
+      diffEl.innerHTML = `
+        <div class="flex justify-between"><span>Tracks with newer score in Upload:</span><strong class="text-emerald-400">${preview.newer_in_upload ?? 0}</strong></div>
+        <div class="flex justify-between"><span>Tracks with newer score in Current DB:</span><strong class="${(preview.newer_in_current || 0) > 0 ? "text-amber-300" : "text-slate-400"}">${preview.newer_in_current ?? 0}</strong></div>
+        <div class="flex justify-between"><span>New tracks only in Upload:</span><strong class="text-indigo-300">${preview.only_in_upload_tracks ?? 0}</strong></div>
+        <div class="flex justify-between"><span>Tracks only in Current DB:</span><strong class="text-slate-300">${preview.only_in_current_tracks ?? 0}</strong></div>
+        ${(preview.same_ts_conflicts || 0) > 0 ? `<div class="flex justify-between text-amber-300"><span>Same-timestamp rating conflicts (kept current on merge):</span><strong>${preview.same_ts_conflicts}</strong></div>` : ""}
+      `;
+    }
+
+    document.getElementById("restore-preview-modal")?.classList.remove("hidden");
+  } catch (err) {
+    if (statusDiv) {
+      statusDiv.className = "mt-2 p-2.5 rounded bg-rose-950/80 border border-rose-800 text-rose-300 text-xs flex items-center justify-between gap-2";
+      statusDiv.innerHTML = `
+        <span>✗ Could not inspect backup: ${escapeHtml(err.message)}</span>
+        <button type="button" onclick="dismissStatusBanner('restore-status')" title="Dismiss" aria-label="Dismiss"
+                class="text-rose-400/70 hover:text-rose-200 font-bold text-sm leading-none px-1 transition shrink-0">&times;</button>
+      `;
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.remove("opacity-60", "cursor-not-allowed");
+      btn.innerHTML = `<span>Restore Backup</span>`;
+    }
+  }
+}
+
+async function executeCatalogRestore(mode = "overwrite") {
+  if (!pendingRestoreFile) return;
+  closeRestorePreviewModal();
 
   const btn = document.getElementById("restore-submit-btn");
   const statusDiv = document.getElementById("restore-status");
@@ -822,7 +921,7 @@ async function triggerCatalogRestore() {
         <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
         <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
       </svg>
-      <span>Restoring...</span>
+      <span>${mode === "merge" ? "Merging..." : "Restoring..."}</span>
     `;
   }
   if (statusDiv) {
@@ -831,7 +930,7 @@ async function triggerCatalogRestore() {
   }
 
   try {
-    const res = await fetch(`/api/restore?filename=${encodeURIComponent(pendingRestoreFile.name)}`, {
+    const res = await fetch(`/api/restore?filename=${encodeURIComponent(pendingRestoreFile.name)}&mode=${encodeURIComponent(mode)}`, {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
       body: pendingRestoreFile
@@ -844,13 +943,17 @@ async function triggerCatalogRestore() {
     const c = data.counts || {};
     if (statusDiv) {
       statusDiv.className = "mt-2 p-2.5 rounded bg-emerald-950/80 border border-emerald-800 text-emerald-300 text-xs flex items-center justify-between gap-2";
+      const summaryHtml = data.mode === "merge"
+        ? `✓ Merged <code class="font-mono text-emerald-200">${escapeHtml(pendingRestoreFile.name)}</code>:
+           <strong>${c.artists_added ?? 0}</strong> artists added, <strong>${c.albums_added ?? 0}</strong> albums added,
+           <strong>${c.tracks_added ?? 0}</strong> tracks added, <strong>${c.tracks_updated ?? 0}</strong> ratings updated
+           (safety snapshot: <code class="font-mono text-emerald-200">${escapeHtml(data.snapshot_folder)}</code>).`
+        : `✓ Restored from <code class="font-mono text-emerald-200">${escapeHtml(pendingRestoreFile.name)}</code>:
+           <strong>${c.artists ?? 0}</strong> artists, <strong>${c.albums ?? 0}</strong> albums, <strong>${c.tracks ?? 0}</strong> tracks,
+           <strong>${c.artist_members ?? 0}</strong> roster links, <strong>${c.artist_watchlist ?? 0}</strong> watchlist
+           (safety snapshot: <code class="font-mono text-emerald-200">${escapeHtml(data.snapshot_folder)}</code>).`;
       statusDiv.innerHTML = `
-        <span>
-          ✓ Restored from <code class="font-mono text-emerald-200">${escapeHtml(pendingRestoreFile.name)}</code>:
-          <strong>${c.artists ?? 0}</strong> artists, <strong>${c.albums ?? 0}</strong> albums, <strong>${c.tracks ?? 0}</strong> tracks,
-          <strong>${c.artist_members ?? 0}</strong> roster links, <strong>${c.artist_watchlist ?? 0}</strong> watchlist
-          (safety snapshot: <code class="font-mono text-emerald-200">${escapeHtml(data.snapshot_folder)}</code>).
-        </span>
+        <span>${summaryHtml}</span>
         <button type="button" onclick="dismissStatusBanner('restore-status')" title="Dismiss" aria-label="Dismiss"
                 class="text-emerald-400/70 hover:text-emerald-200 font-bold text-sm leading-none px-1 transition shrink-0">&times;</button>
       `;
@@ -865,7 +968,7 @@ async function triggerCatalogRestore() {
     }
     if (metaEl) metaEl.textContent = "No file selected";
 
-    // Refresh all library, dashboard, and watchlist views to reflect restored state
+    await loadAppSettings();
     await Promise.allSettled([
       loadLibrary(true),
       loadLibraryArtists(),
@@ -3064,15 +3167,17 @@ function switchAnalyticsSubView(subview) {
   const singleBtn = document.getElementById("subnav-analytics-single");
   const compareBtn = document.getElementById("subnav-analytics-compare");
   const allBtn = document.getElementById("subnav-analytics-all");
+  const settingsBtn = document.getElementById("subnav-analytics-settings");
   const singlePane = document.getElementById("analytics-pane-single");
   const comparePane = document.getElementById("analytics-pane-compare");
   const allPane = document.getElementById("analytics-pane-all");
+  const settingsPane = document.getElementById("analytics-pane-settings");
 
   // Reset button styles
-  [singleBtn, compareBtn, allBtn].forEach(btn => {
+  [singleBtn, compareBtn, allBtn, settingsBtn].forEach(btn => {
     if (btn) btn.className = "px-3.5 py-1.5 rounded-md text-slate-400 hover:text-white transition";
   });
-  [singlePane, comparePane, allPane].forEach(pane => {
+  [singlePane, comparePane, allPane, settingsPane].forEach(pane => {
     if (pane) pane.classList.add("hidden");
   });
   closeSingleArtistDropdown();
@@ -3090,6 +3195,11 @@ function switchAnalyticsSubView(subview) {
     allBtn.className = "px-3.5 py-1.5 rounded-md bg-indigo-600 text-white font-semibold transition";
     allPane.classList.remove("hidden");
     loadAllArtistsAnalytics();
+  } else if (subview === 'settings') {
+    if (settingsBtn) settingsBtn.className = "px-3.5 py-1.5 rounded-md bg-indigo-600 text-white font-semibold transition";
+    if (settingsPane) settingsPane.classList.remove("hidden");
+    setAnalyticsSettingsStatus("");
+    populateAnalyticsSettingsForm();
   }
 }
 
@@ -3099,17 +3209,24 @@ function switchArtistDashboardView(view) {
   const btnSolos = document.getElementById("dash-btn-solos");
   const paneGroups = document.getElementById("view-dash-groups");
   const paneSolos = document.getElementById("view-dash-solos");
+  const leadersGroups = document.getElementById("group-category-leaders");
+  const leadersSolos = document.getElementById("solo-category-leaders");
+  const hasLeaderCards = Array.isArray(CATEGORY_LEADERS_CONFIG.cards) ? CATEGORY_LEADERS_CONFIG.cards.length > 0 : true;
 
   if (view === 'groups') {
     btnGroups.className = "px-3.5 py-1.5 rounded-md bg-indigo-600 text-white font-semibold transition";
     btnSolos.className = "px-3.5 py-1.5 rounded-md text-slate-400 hover:text-white transition";
     paneGroups.classList.remove("hidden");
     paneSolos.classList.add("hidden");
+    if (leadersGroups) leadersGroups.classList.toggle("hidden", !hasLeaderCards);
+    if (leadersSolos) leadersSolos.classList.add("hidden");
   } else {
     btnSolos.className = "px-3.5 py-1.5 rounded-md bg-indigo-600 text-white font-semibold transition";
     btnGroups.className = "px-3.5 py-1.5 rounded-md text-slate-400 hover:text-white transition";
     paneSolos.classList.remove("hidden");
     paneGroups.classList.add("hidden");
+    if (leadersSolos) leadersSolos.classList.toggle("hidden", !hasLeaderCards);
+    if (leadersGroups) leadersGroups.classList.add("hidden");
   }
   renderArtistDashboardTable(view === 'groups' ? 'group' : 'solo');
 }
@@ -3171,15 +3288,6 @@ function computeTierCompositeScore(artistObj) {
   const qwar = Math.max(0, Number(artistObj?.compacted_qwar) || 0);
   const rate = Math.max(0, Number(artistObj?.qwar_per_track) || 0);
   return Math.sqrt(qwar * (rate * 50));
-}
-
-function toggleTierListVisibility(type = 'group') {
-  const prefix = type === 'solo' ? 'solo' : 'group';
-  const content = document.getElementById(`${prefix}-tier-list-content`);
-  const btn = document.getElementById(`${prefix}-tier-list-toggle`);
-  if (!content || !btn) return;
-  const isHidden = content.classList.toggle('hidden');
-  btn.textContent = isHidden ? 'Show' : 'Hide';
 }
 
 /**
@@ -3335,16 +3443,80 @@ function renderCategoryLeaders(type = 'group', artists = []) {
     emptyMsg: `No albums with ≥${cfg.minAlbumTracks} rated tracks.`
   });
 
-  container.innerHTML = card1 + card2 + card3 + card4;
+  // 5. Hit Rate (>= currentHitThreshold)
+  const hitLeaders = artists
+    .filter(a => (Number(a.total_rated_tracks) || 0) >= cfg.minPerfectTracks)
+    .sort((a, b) => (b.overall_hit_rate - a.overall_hit_rate) || (b.total_rated_tracks - a.total_rated_tracks));
+  const card5 = renderCategoryLeaderCard({
+    title: `Hit Rate (≥${currentHitThreshold.toFixed(1)}★)`,
+    gateLabel: `≥${cfg.minPerfectTracks} trk`,
+    accentClass: 'text-violet-300',
+    rowsHtml: buildRows(
+      hitLeaders,
+      a => a.artist,
+      null,
+      a => `${(Number(a.overall_hit_rate) || 0).toFixed(1)}%`,
+      a => `(${a.playable_tracks || 0}/${a.total_rated_tracks || 0})`,
+      a => `jumpToSingleArtist('${escapeJsArg(a.artist)}')`
+    ),
+    emptyMsg: `No ${prefix === 'solo' ? 'soloists' : 'groups'} with ≥${cfg.minPerfectTracks} rated tracks.`
+  });
+
+  // 6. Q-WAR Density (Pts/Track)
+  const qwarRateLeaders = artists
+    .filter(a => (Number(a.total_rated_tracks) || 0) >= cfg.minPerfectTracks)
+    .sort((a, b) => (b.qwar_per_track - a.qwar_per_track) || (b.compacted_qwar - a.compacted_qwar));
+  const card6 = renderCategoryLeaderCard({
+    title: 'Q-WAR Density',
+    gateLabel: `≥${cfg.minPerfectTracks} trk`,
+    accentClass: 'text-cyan-300',
+    rowsHtml: buildRows(
+      qwarRateLeaders,
+      a => a.artist,
+      null,
+      a => Number(a.qwar_per_track || 0).toFixed(2),
+      a => `(${a.total_rated_tracks || 0})`,
+      a => `jumpToSingleArtist('${escapeJsArg(a.artist)}')`
+    ),
+    emptyMsg: `No ${prefix === 'solo' ? 'soloists' : 'groups'} with ≥${cfg.minPerfectTracks} rated tracks.`
+  });
+
+  const cardRegistry = {
+    perfect_rate: card1,
+    title_avg: card2,
+    bside_avg: card3,
+    best_album: card4,
+    hit_rate: card5,
+    qwar_rate: card6
+  };
+  const selectedCards = Array.isArray(CATEGORY_LEADERS_CONFIG.cards)
+    ? CATEGORY_LEADERS_CONFIG.cards.filter(k => cardRegistry[k])
+    : ['perfect_rate', 'title_avg', 'bside_avg', 'best_album'];
+  const isActiveTab = (prefix === 'group' && currentDashboardView === 'groups') || (prefix === 'solo' && currentDashboardView === 'solos');
+  if (selectedCards.length === 0) {
+    container.classList.add('hidden');
+    container.innerHTML = '';
+    return;
+  }
+  const smCols = selectedCards.length === 1 ? 'sm:grid-cols-1' : 'sm:grid-cols-2';
+  const lgCols = selectedCards.length >= 5 ? 'lg:grid-cols-3' : `lg:grid-cols-${selectedCards.length}`;
+  container.className = `grid grid-cols-1 ${smCols} ${lgCols} gap-3 pt-2${isActiveTab ? '' : ' hidden'}`;
+  container.innerHTML = selectedCards.map(k => cardRegistry[k] || '').join('');
 }
 
 function renderTierList(type = 'group', artists = []) {
   const prefix = type === 'solo' ? 'solo' : 'group';
+  const cardEl = document.getElementById(`${prefix}-tier-list-card`);
   const body = document.getElementById(`${prefix}-tier-list-body`);
   const summaryEl = document.getElementById(`${prefix}-tier-list-summary`);
-  if (!body) return;
+  if (cardEl) {
+    cardEl.classList.toggle('hidden', !TIER_LIST_CONFIG.showTierList);
+  }
+  if (!TIER_LIST_CONFIG.showTierList || !body) return;
 
-  const thresholds = TIER_LIST_CONFIG[prefix] || TIER_LIST_CONFIG.group;
+  const resolvedScope = TIER_LIST_CONFIG.resolved && TIER_LIST_CONFIG.resolved[prefix];
+  const usingAuto = TIER_LIST_CONFIG.mode === 'auto' && resolvedScope && resolvedScope.cutoffs;
+  const thresholds = usingAuto ? resolvedScope.cutoffs : (TIER_LIST_CONFIG[prefix] || TIER_LIST_CONFIG.group);
   const buckets = { S: [], A: [], B: [], C: [], D: [], P: [] };
 
   artists.forEach(item => {
@@ -3382,7 +3554,12 @@ function renderTierList(type = 'group', artists = []) {
     const disbandedLegend = hasDisbanded
       ? ` <span class="ml-2 inline-flex items-center px-2 py-0.5 rounded-md bg-zinc-700/60 border border-slate-700/80 text-[11px] font-medium text-slate-200 align-middle" title="Shaded pills indicate disbanded artists">Disbanded</span>`
       : '';
-    summaryEl.innerHTML = `${summaryText}${disbandedLegend}`;
+    const modeBadge = usingAuto
+      ? (resolvedScope.used_fallback
+          ? `<span class="ml-2 inline-flex items-center px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[10px] font-medium text-slate-300 align-middle" title="Fewer than ${TIER_LIST_CONFIG.autoMinArtists} ranked artists; using fallback cutoffs">Auto (Fallback)</span>`
+          : `<span class="ml-2 inline-flex items-center px-2 py-0.5 rounded-md bg-indigo-950/70 border border-indigo-700/50 text-[10px] font-medium text-indigo-300 align-middle" title="Natural breaks auto-computed from catalog scores">Auto (Fisher-Jenks)</span>`)
+      : `<span class="ml-2 inline-flex items-center px-2 py-0.5 rounded-md bg-amber-950/60 border border-amber-700/50 text-[10px] font-medium text-amber-300 align-middle">Manual Cutoffs</span>`;
+    summaryEl.innerHTML = `${summaryText}${modeBadge}${disbandedLegend}`;
   }
 
   if (artists.length === 0) {
@@ -3405,8 +3582,9 @@ function renderTierList(type = 'group', artists = []) {
     const boxTitle = tier.key === 'P'
       ? `Provisional: fewer than ${TIER_LIST_CONFIG.minRatedTracks} rated tracks`
       : `${tier.label} Tier (${tier.subLabel}): Composite ${rangeText}`;
-    const subHtml = tier.subLabel
-      ? `<span class="text-[9px] font-bold opacity-80 leading-none mt-1">${tier.subLabel}</span>`
+    const subLabelText = tier.key === 'P' ? `<${TIER_LIST_CONFIG.minRatedTracks} trk` : tier.subLabel;
+    const subHtml = subLabelText
+      ? `<span class="text-[9px] font-bold opacity-80 leading-none mt-1">${subLabelText}</span>`
       : '';
 
     const pillsHtml = items.length > 0
@@ -3532,7 +3710,7 @@ function renderArtistSummaryRow(d, options = {}) {
     const parentPills = (d.parent_groups && d.parent_groups.length > 0)
       ? d.parent_groups.map(pg => renderParentGroupBadge(pg, true)).join(" ")
       : `<span class="text-slate-600 text-[11px] italic">Indie Soloist</span>`;
-    col2Html = `<td class="py-2.5 px-1.5 text-left">${parentPills}</td>`;
+    col2Html = `<td class="py-2 px-1.5 text-left w-[135px] min-w-[135px] max-w-[135px] whitespace-normal align-middle"><div class="flex flex-wrap gap-1">${parentPills}</div></td>`;
   }
 
   const artistCell = color
@@ -4599,8 +4777,422 @@ document.addEventListener("click", (e) => {
   }
 });
 
+// ============================================================================
+// ANALYTICS SETTINGS (BACKLOG #22)
+// ============================================================================
+
+function applyDeepDiveCardVisibility() {
+  const strip = document.getElementById("deep-dive-cards-strip");
+  if (!strip) return;
+  const allKeys = ["qwar", "score_hit", "perfect_5", "volume"];
+  const active = Array.isArray(DEEP_DIVE_CONFIG.cards) ? DEEP_DIVE_CONFIG.cards.filter(k => allKeys.includes(k)) : allKeys;
+  if (active.length === 0) {
+    strip.classList.add("hidden");
+    return;
+  }
+  strip.classList.remove("hidden");
+  const smCols = active.length === 1 ? "sm:grid-cols-1" : "sm:grid-cols-2";
+  strip.className = `grid grid-cols-1 ${smCols} lg:grid-cols-${active.length} gap-4`;
+  allKeys.forEach(k => {
+    const card = document.getElementById(`deep-dive-card-${k}`);
+    if (card) card.classList.toggle("hidden", !active.includes(k));
+  });
+}
+
+function applyAppSettingsPayload(data) {
+  if (!data || !data.settings) return;
+  const s = data.settings;
+  if (typeof s.hit_threshold === "number") {
+    currentHitThreshold = s.hit_threshold;
+  }
+  if (typeof s.rookie_gate_tracks === "number") {
+    currentRookieGateTracks = s.rookie_gate_tracks;
+  }
+  if (s.deep_dive && Array.isArray(s.deep_dive.cards)) {
+    DEEP_DIVE_CONFIG.cards = [...s.deep_dive.cards];
+  }
+  applyDeepDiveCardVisibility();
+  if (s.qwar_benchmarks) {
+    QWAR_BENCHMARKS.mode = s.qwar_benchmarks.mode || "auto";
+    QWAR_BENCHMARKS.resolved = data.resolved_qwar || null;
+    if (s.qwar_benchmarks.catalogTotal) {
+      Object.assign(QWAR_BENCHMARKS.manual.catalogTotal, s.qwar_benchmarks.catalogTotal);
+    }
+    if (s.qwar_benchmarks.qualityDensity) {
+      Object.assign(QWAR_BENCHMARKS.manual.qualityDensity, s.qwar_benchmarks.qualityDensity);
+    }
+    const useAutoQwar = QWAR_BENCHMARKS.mode === "auto" && QWAR_BENCHMARKS.resolved;
+    Object.assign(
+      QWAR_BENCHMARKS.catalogTotal,
+      (useAutoQwar && QWAR_BENCHMARKS.resolved.catalogTotal?.cutoffs) || QWAR_BENCHMARKS.manual.catalogTotal
+    );
+    Object.assign(
+      QWAR_BENCHMARKS.qualityDensity,
+      (useAutoQwar && QWAR_BENCHMARKS.resolved.qualityDensity?.cutoffs) || QWAR_BENCHMARKS.manual.qualityDensity
+    );
+  }
+  if (s.tier_list) {
+    TIER_LIST_CONFIG.showTierList = s.tier_list.show_tier_list !== false;
+    TIER_LIST_CONFIG.mode = s.tier_list.mode || "auto";
+    TIER_LIST_CONFIG.minRatedTracks = Number(s.tier_list.min_rated_tracks || 12);
+    TIER_LIST_CONFIG.autoMinArtists = Number(s.tier_list.auto_min_artists || 8);
+    if (s.tier_list.group) Object.assign(TIER_LIST_CONFIG.group, s.tier_list.group);
+    if (s.tier_list.solo) Object.assign(TIER_LIST_CONFIG.solo, s.tier_list.solo);
+  }
+  TIER_LIST_CONFIG.resolved = data.resolved_tiers || null;
+
+  if (s.category_leaders) {
+    CATEGORY_LEADERS_CONFIG.topN = Number(s.category_leaders.topN || 5);
+    if (Array.isArray(s.category_leaders.cards)) {
+      CATEGORY_LEADERS_CONFIG.cards = [...s.category_leaders.cards];
+    }
+    if (s.category_leaders.group) Object.assign(CATEGORY_LEADERS_CONFIG.group, s.category_leaders.group);
+    if (s.category_leaders.solo) Object.assign(CATEGORY_LEADERS_CONFIG.solo, s.category_leaders.solo);
+  }
+
+  applyQwarBenchmarkLayout();
+  document.querySelectorAll(".hit-threshold-display").forEach(el => {
+    el.textContent = `${currentHitThreshold.toFixed(1)}★`;
+  });
+}
+
+async function loadAppSettings() {
+  try {
+    const res = await fetch("/api/settings");
+    if (!res.ok) return;
+    const data = await res.json();
+    applyAppSettingsPayload(data);
+    if (currentAnalyticsSubView === "settings") {
+      populateAnalyticsSettingsForm(data);
+    }
+  } catch (err) {
+    console.warn("Could not load app settings:", err);
+  }
+}
+
+function toggleQwarModeInputs() {
+  const modeEl = document.getElementById("set-qwar-mode");
+  const isAuto = modeEl && modeEl.value === "auto";
+  const manualContainer = document.getElementById("set-qwar-manual-grid");
+  const autoInfo = document.getElementById("set-qwar-auto-info");
+  const suggestBtn = document.getElementById("btn-suggest-qwar");
+  if (manualContainer) manualContainer.classList.toggle("opacity-60", isAuto);
+  if (autoInfo) autoInfo.classList.toggle("hidden", !isAuto);
+  if (suggestBtn) suggestBtn.classList.toggle("hidden", isAuto);
+}
+
+function toggleTierModeInputs() {
+  const modeEl = document.getElementById("set-tier-mode");
+  const isAuto = modeEl && modeEl.value === "auto";
+  const manualContainer = document.getElementById("set-tier-manual-grid");
+  const autoInfo = document.getElementById("set-tier-auto-info");
+  const suggestBtn = document.getElementById("btn-suggest-tiers");
+  if (manualContainer) manualContainer.classList.toggle("opacity-60", isAuto);
+  if (autoInfo) autoInfo.classList.toggle("hidden", !isAuto);
+  if (suggestBtn) suggestBtn.classList.toggle("hidden", isAuto);
+}
+
+function populateAnalyticsSettingsForm(latestData = null) {
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el && val !== undefined && val !== null) el.value = val;
+  };
+  setVal("set-hit-threshold", currentHitThreshold.toFixed(1));
+  setVal("set-rookie-gate", (latestData?.settings?.rookie_gate_tracks) ?? currentRookieGateTracks);
+
+  const tierShowEl = document.getElementById("set-tier-show");
+  if (tierShowEl) tierShowEl.checked = TIER_LIST_CONFIG.showTierList !== false;
+  setVal("set-tier-mode", TIER_LIST_CONFIG.mode);
+  setVal("set-tier-min-tracks", TIER_LIST_CONFIG.minRatedTracks);
+  ["group", "solo"].forEach(scope => {
+    const t = TIER_LIST_CONFIG[scope] || {};
+    ["S", "A", "B", "C"].forEach(k => setVal(`set-tier-${scope}-${k.toLowerCase()}`, t[k]));
+  });
+
+  const resolved = (latestData && latestData.resolved_tiers) || TIER_LIST_CONFIG.resolved;
+  const autoPreviewEl = document.getElementById("set-tier-auto-preview");
+  if (autoPreviewEl && resolved) {
+    const fmt = (scopeLabel, r) => {
+      if (!r || !r.cutoffs) return "";
+      const c = r.cutoffs;
+      const note = r.used_fallback ? `fallback (${r.sample_count} ranked)` : `auto (${r.sample_count} ranked)`;
+      return `<span class="text-slate-300 font-medium">${scopeLabel}:</span> S≥${c.S} · A≥${c.A} · B≥${c.B} · C≥${c.C} <span class="text-slate-500">(${note})</span>`;
+    };
+    autoPreviewEl.innerHTML = `${fmt("Groups", resolved.group)}<br>${fmt("Soloists", resolved.solo)}`;
+  }
+
+  setVal("set-qwar-mode", QWAR_BENCHMARKS.mode);
+  const resolvedQwar = (latestData && latestData.resolved_qwar) || QWAR_BENCHMARKS.resolved;
+  const qwarPreviewEl = document.getElementById("set-qwar-auto-preview");
+  if (qwarPreviewEl && resolvedQwar) {
+    const fmtQ = (label, r) => {
+      if (!r || !r.cutoffs) return "";
+      const c = r.cutoffs;
+      const note = r.used_fallback ? `fallback (${r.sample_count} ranked)` : `auto (${r.sample_count} ranked)`;
+      return `<span class="text-slate-300 font-medium">${label}:</span> Good ${c.good} · Great ${c.great} · Ult ${c.ultimate} · Max ${c.maxScale} <span class="text-slate-500">(${note})</span>`;
+    };
+    qwarPreviewEl.innerHTML = `${fmtQ("Catalog Q-WAR", resolvedQwar.catalogTotal)}<br>${fmtQ("Quality Density", resolvedQwar.qualityDensity)}`;
+  }
+
+  const ct = QWAR_BENCHMARKS.manual.catalogTotal;
+  const qd = QWAR_BENCHMARKS.manual.qualityDensity;
+  setVal("set-qwar-total-good", ct.good);
+  setVal("set-qwar-total-great", ct.great);
+  setVal("set-qwar-total-ult", ct.ultimate);
+  setVal("set-qwar-total-max", ct.maxScale);
+  setVal("set-qwar-rate-good", qd.good);
+  setVal("set-qwar-rate-great", qd.great);
+  setVal("set-qwar-rate-ult", qd.ultimate);
+  setVal("set-qwar-rate-max", qd.maxScale);
+
+  setVal("set-leaders-topn", CATEGORY_LEADERS_CONFIG.topN);
+  ["group", "solo"].forEach(scope => {
+    const g = CATEGORY_LEADERS_CONFIG[scope] || {};
+    setVal(`set-leaders-${scope}-perfect`, g.minPerfectTracks);
+    setVal(`set-leaders-${scope}-title`, g.minTitleTracks);
+    setVal(`set-leaders-${scope}-bside`, g.minBsideTracks);
+    setVal(`set-leaders-${scope}-album`, g.minAlbumTracks);
+  });
+
+  const ddSelected = new Set(DEEP_DIVE_CONFIG.cards || []);
+  document.querySelectorAll('input[name="set-dd-card"]').forEach(cb => {
+    cb.checked = ddSelected.has(cb.value);
+  });
+  updateDeepDiveCardPickerCount();
+
+  const selected = new Set(CATEGORY_LEADERS_CONFIG.cards || []);
+  document.querySelectorAll('input[name="set-leader-card"]').forEach(cb => {
+    cb.checked = selected.has(cb.value);
+  });
+  updateCardPickerCount();
+  toggleQwarModeInputs();
+  toggleTierModeInputs();
+}
+
+function updateDeepDiveCardPickerCount() {
+  const count = document.querySelectorAll('input[name="set-dd-card"]:checked').length;
+  const badge = document.getElementById("set-dd-cards-count-badge");
+  if (badge) {
+    badge.textContent = count === 0 ? "0 / 4 (Hidden)" : `${count} / 4 shown`;
+  }
+}
+
+function updateCardPickerCount() {
+  const count = document.querySelectorAll('input[name="set-leader-card"]:checked').length;
+  const badge = document.getElementById("set-cards-count-badge");
+  if (badge) {
+    badge.textContent = count === 0 ? "0 / 6 (Hidden)" : `${count} / 6 shown`;
+  }
+}
+
+let _settingsStatusTimer = null;
+
+function setAnalyticsSettingsStatus(message = "", toneClass = "text-xs text-slate-400", autoClearMs = 5000) {
+  const statusEl = document.getElementById("analytics-settings-status");
+  if (_settingsStatusTimer) {
+    clearTimeout(_settingsStatusTimer);
+    _settingsStatusTimer = null;
+  }
+  if (!statusEl) return;
+  statusEl.textContent = message;
+  statusEl.className = `${toneClass} min-h-[1rem]`;
+  if (message && autoClearMs > 0) {
+    _settingsStatusTimer = setTimeout(() => {
+      statusEl.textContent = "";
+      statusEl.className = "text-xs text-slate-400 min-h-[1rem]";
+      _settingsStatusTimer = null;
+    }, autoClearMs);
+  }
+}
+
+async function suggestQwarThresholds() {
+  try {
+    const res = await fetch("/api/settings/suggest-qwar");
+    if (!res.ok) throw new Error("Failed to compute Q-WAR natural breaks");
+    const data = await res.json();
+    const ct = data.catalogTotal?.cutoffs;
+    const qd = data.qualityDensity?.cutoffs;
+    if (ct) {
+      document.getElementById("set-qwar-total-good").value = ct.good;
+      document.getElementById("set-qwar-total-great").value = ct.great;
+      document.getElementById("set-qwar-total-ult").value = ct.ultimate;
+      document.getElementById("set-qwar-total-max").value = ct.maxScale;
+    }
+    if (qd) {
+      document.getElementById("set-qwar-rate-good").value = qd.good;
+      document.getElementById("set-qwar-rate-great").value = qd.great;
+      document.getElementById("set-qwar-rate-ult").value = qd.ultimate;
+      document.getElementById("set-qwar-rate-max").value = qd.maxScale;
+    }
+    setAnalyticsSettingsStatus(
+      "✓ Suggested Q-WAR benchmarks populated from catalog Fisher-Jenks natural breaks (click Save & Apply to persist).",
+      "text-xs text-sky-300",
+      6000
+    );
+  } catch (err) {
+    setAnalyticsSettingsStatus(`Error: ${err.message}`, "text-xs text-rose-400", 6000);
+  }
+}
+
+async function suggestTierThresholds() {
+  try {
+    const res = await fetch("/api/settings/suggest-tiers");
+    if (!res.ok) throw new Error("Failed to compute natural breaks");
+    const data = await res.json();
+    ["group", "solo"].forEach(scope => {
+      const c = data[scope]?.cutoffs;
+      if (!c) return;
+      ["S", "A", "B", "C"].forEach(k => {
+        const el = document.getElementById(`set-tier-${scope}-${k.toLowerCase()}`);
+        if (el) el.value = c[k];
+      });
+    });
+    setAnalyticsSettingsStatus(
+      "✓ Suggested cutoffs populated from catalog Fisher-Jenks natural breaks (click Save & Apply to persist).",
+      "text-xs text-indigo-300",
+      6000
+    );
+  } catch (err) {
+    setAnalyticsSettingsStatus(`Error: ${err.message}`, "text-xs text-rose-400", 6000);
+  }
+}
+
+async function refreshAnalyticsAfterSettingsChange() {
+  if (typeof allArtistsSummaryCache !== "undefined") {
+    allArtistsSummaryCache = null;
+  }
+  if (currentSingleArtist && typeof renderAnalytics === "function") {
+    renderAnalytics();
+  }
+  if (currentAnalyticsSubView === "all") {
+    loadAllArtistsAnalytics();
+  } else if (currentAnalyticsSubView === "compare") {
+    initComparePills();
+  }
+}
+
+async function saveAnalyticsSettings() {
+  const selectedDdCards = Array.from(document.querySelectorAll('input[name="set-dd-card"]:checked')).map(cb => cb.value);
+  const selectedCards = Array.from(document.querySelectorAll('input[name="set-leader-card"]:checked')).map(cb => cb.value);
+
+  const num = (id, fallback) => {
+    const v = parseFloat(document.getElementById(id)?.value);
+    return Number.isFinite(v) ? v : fallback;
+  };
+  const intVal = (id, fallback) => Math.max(1, Math.round(num(id, fallback)));
+
+  const payload = {
+    hit_threshold: num("set-hit-threshold", 3.5),
+    rookie_gate_tracks: intVal("set-rookie-gate", 12),
+    deep_dive: {
+      cards: selectedDdCards,
+    },
+    tier_list: {
+      show_tier_list: Boolean(document.getElementById("set-tier-show")?.checked ?? true),
+      mode: document.getElementById("set-tier-mode")?.value || "auto",
+      min_rated_tracks: intVal("set-tier-min-tracks", 12),
+      group: {
+        S: num("set-tier-group-s", 100),
+        A: num("set-tier-group-a", 85),
+        B: num("set-tier-group-b", 60),
+        C: num("set-tier-group-c", 40)
+      },
+      solo: {
+        S: num("set-tier-solo-s", 70),
+        A: num("set-tier-solo-a", 50),
+        B: num("set-tier-solo-b", 38),
+        C: num("set-tier-solo-c", 25)
+      }
+    },
+    qwar_benchmarks: {
+      mode: document.getElementById("set-qwar-mode")?.value || "auto",
+      catalogTotal: {
+        good: num("set-qwar-total-good", 50),
+        great: num("set-qwar-total-great", 80),
+        ultimate: num("set-qwar-total-ult", 110),
+        maxScale: num("set-qwar-total-max", 140)
+      },
+      qualityDensity: {
+        good: num("set-qwar-rate-good", 1.0),
+        great: num("set-qwar-rate-great", 1.4),
+        ultimate: num("set-qwar-rate-ult", 2.0),
+        maxScale: num("set-qwar-rate-max", 2.5)
+      }
+    },
+    category_leaders: {
+      topN: intVal("set-leaders-topn", 5),
+      cards: selectedCards,
+      group: {
+        minPerfectTracks: intVal("set-leaders-group-perfect", 12),
+        minTitleTracks: intVal("set-leaders-group-title", 8),
+        minBsideTracks: intVal("set-leaders-group-bside", 12),
+        minAlbumTracks: intVal("set-leaders-group-album", 8)
+      },
+      solo: {
+        minPerfectTracks: intVal("set-leaders-solo-perfect", 12),
+        minTitleTracks: intVal("set-leaders-solo-title", 3),
+        minBsideTracks: intVal("set-leaders-solo-bside", 6),
+        minAlbumTracks: intVal("set-leaders-solo-album", 8)
+      }
+    }
+  };
+
+  try {
+    const res = await fetch("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) throw new Error("Failed to save settings");
+    const data = await res.json();
+    applyAppSettingsPayload(data);
+    populateAnalyticsSettingsForm(data);
+    await refreshAnalyticsAfterSettingsChange();
+    setAnalyticsSettingsStatus("✓ Settings saved and applied across Analytics & Dashboards.", "text-xs text-emerald-400", 5000);
+  } catch (err) {
+    setAnalyticsSettingsStatus(`Error: ${err.message}`, "text-xs text-rose-400", 6000);
+  }
+}
+
+async function resetAnalyticsSettings(section = null) {
+  const sectionLabels = {
+    app_wide: "App-Wide Scoring & Gates",
+    deep_dive: "Artist Deep Dive",
+    compare: "Multi-Artist Comparison",
+    dashboards: "All Artist Dashboards",
+  };
+  const promptMsg = section
+    ? `Reset ${sectionLabels[section] || section} settings back to defaults?`
+    : "Reset ALL Analytics Settings back to default values?";
+  if (!confirm(promptMsg)) return;
+  const statusEl = document.getElementById("analytics-settings-status");
+  try {
+    const res = await fetch("/api/settings/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(section ? { section } : {}),
+    });
+    if (!res.ok) throw new Error("Failed to reset settings");
+    const data = await res.json();
+    applyAppSettingsPayload(data);
+    populateAnalyticsSettingsForm(data);
+    await refreshAnalyticsAfterSettingsChange();
+    setAnalyticsSettingsStatus(
+      section ? `✓ Reset ${sectionLabels[section] || section} to defaults.` : "✓ Reset all settings to defaults.",
+      "text-xs text-emerald-400",
+      5000
+    );
+  } catch (err) {
+    setAnalyticsSettingsStatus(`Error: ${err.message}`, "text-xs text-rose-400", 6000);
+  }
+}
+
+document.getElementById("analytics-pane-settings")?.addEventListener("input", () => setAnalyticsSettingsStatus(""));
+document.getElementById("analytics-pane-settings")?.addEventListener("change", () => setAnalyticsSettingsStatus(""));
+
 // Initial Startup
 applyQwarBenchmarkLayout();
+loadAppSettings();
 loadLibrary();
 loadLibraryArtists();
 initArtistSelector();

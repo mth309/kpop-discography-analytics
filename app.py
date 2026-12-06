@@ -30,10 +30,13 @@ from fetcher import (
     get_tracklist_for_release_group
 )
 from database import (
+    ALLOWED_DASHBOARD_CARD_KEYS,
     init_db,
     checkpoint_wal,
     add_watchlist_artist,
     commit_album_payload,
+    compute_qwar_benchmarks_from_catalog,
+    compute_tier_cutoffs_from_catalog,
     create_artist_profile,
     delete_album,
     delete_artist_profile,
@@ -42,6 +45,7 @@ from database import (
     get_all_artist_profiles,
     get_all_artists_summary,
     get_all_library_albums,
+    get_app_settings,
     get_artist_summary_metrics,
     get_artists_with_catalog_ratings,
     get_csv_export_data,
@@ -51,8 +55,12 @@ from database import (
     get_full_catalog_json_data,
     get_paginated_library_artists,
     get_watchlist_artists,
+    merge_catalog_from_backup,
+    preview_catalog_restore,
     restore_catalog_from_db,
     restore_catalog_from_json,
+    reset_app_settings,
+    update_app_settings,
     update_artist_profile,
     update_single_track_rating,
     update_watchlist_artist,
@@ -338,16 +346,8 @@ def api_create_snapshot(payload: Optional[SnapshotIn] = None):
         raise HTTPException(status_code=500, detail=f"Failed to create snapshot: {str(e)}")
 
 
-@app.post("/api/restore")
-async def api_restore_catalog(
-    request: Request,
-    filename: str = Query(..., description="Original filename of the uploaded .json or .db backup")
-):
-    """Restores the full catalog from an uploaded .json or .db backup file.
-
-    Always creates a `pre_restore` snapshot before mutating the live database,
-    and preserves original row IDs (including `tracks.id`) for SonicTaste alignment.
-    """
+def _parse_restore_upload(filename: str, raw_bytes: bytes):
+    """Validates and stages an uploaded .json or .db backup for preview or restore."""
     clean_name = Path(filename).name.lower()
     if clean_name.endswith(".json"):
         fmt = "json"
@@ -356,39 +356,78 @@ async def api_restore_catalog(
     else:
         raise HTTPException(status_code=400, detail="Unsupported file format. Please upload a .json or .db file.")
 
-    raw_bytes = await request.body()
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded backup file is empty.")
 
-    try:
-        if fmt == "json":
-            try:
-                payload = json.loads(raw_bytes.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as e:
-                raise HTTPException(status_code=400, detail=f"Invalid JSON file: {e}")
+    if fmt == "json":
+        try:
+            payload = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as e:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON file: {e}")
+        return fmt, payload, None
 
-            checkpoint_wal()
-            snapshot_dir = create_snapshot("pre_restore")
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".db") as tmp_file:
+        tmp_file.write(raw_bytes)
+        return fmt, None, tmp_file.name
+
+
+@app.post("/api/restore/preview")
+async def api_preview_restore_catalog(
+    request: Request,
+    filename: str = Query(..., description="Original filename of the uploaded .json or .db backup")
+):
+    """Runs a dry-run comparison of an uploaded backup against the current database."""
+    raw_bytes = await request.body()
+    fmt, payload, tmp_path = _parse_restore_upload(filename, raw_bytes)
+    try:
+        checkpoint_wal()
+        preview = preview_catalog_restore(fmt, payload=payload, source_db_path=tmp_path)
+        preview["format"] = fmt
+        return preview
+    except HTTPException:
+        raise
+    except (ValueError, sqlite3.DatabaseError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Preview failed: {str(e)}")
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+@app.post("/api/restore")
+async def api_restore_catalog(
+    request: Request,
+    filename: str = Query(..., description="Original filename of the uploaded .json or .db backup"),
+    mode: str = "overwrite",
+):
+    """Restores or merges the catalog from an uploaded .json or .db backup file.
+
+    Always creates a `pre_restore` snapshot before mutating the live database.
+    """
+    clean_mode = (mode or "overwrite").strip().lower()
+    if clean_mode not in ("overwrite", "merge"):
+        raise HTTPException(status_code=400, detail="Invalid restore mode. Use 'overwrite' or 'merge'.")
+
+    raw_bytes = await request.body()
+    fmt, payload, tmp_path = _parse_restore_upload(filename, raw_bytes)
+
+    try:
+        checkpoint_wal()
+        snapshot_dir = create_snapshot("pre_restore")
+        if clean_mode == "merge":
+            counts = merge_catalog_from_backup(fmt, payload=payload, source_db_path=tmp_path)
+        elif fmt == "json":
             counts = restore_catalog_from_json(payload)
         else:
-            tmp_path = None
-            try:
-                with tempfile.NamedTemporaryFile(delete=False, suffix=".db") as tmp_file:
-                    tmp_file.write(raw_bytes)
-                    tmp_path = tmp_file.name
-
-                checkpoint_wal()
-                snapshot_dir = create_snapshot("pre_restore")
-                counts = restore_catalog_from_db(tmp_path)
-            finally:
-                if tmp_path and os.path.exists(tmp_path):
-                    try:
-                        os.remove(tmp_path)
-                    except OSError:
-                        pass
+            counts = restore_catalog_from_db(tmp_path)
 
         return {
             "status": "success",
+            "mode": clean_mode,
             "format": fmt,
             "snapshot_folder": snapshot_dir.name,
             "counts": counts,
@@ -399,6 +438,12 @@ async def api_restore_catalog(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Restore failed: {str(e)}")
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 # ---------------------------------------------------------------------------
@@ -855,6 +900,58 @@ def api_sync_stc_embeddings():
 def api_stc_sync_status():
     """Polls the status/result of the background SonicTaste (STC) embedding sync job."""
     return _call_stc_sidecar("/sync/status", timeout=15, method="GET")
+
+
+@app.get("/api/settings")
+def api_get_settings():
+    """Returns persisted analytics settings alongside live Fisher-Jenks auto cutoffs."""
+    settings = get_app_settings()
+    summary_rows = get_all_artists_summary()
+    return {
+        "settings": settings,
+        "resolved_tiers": compute_tier_cutoffs_from_catalog(summary_rows=summary_rows, settings=settings),
+        "resolved_qwar": compute_qwar_benchmarks_from_catalog(summary_rows=summary_rows, settings=settings),
+        "allowed_cards": list(ALLOWED_DASHBOARD_CARD_KEYS),
+    }
+
+
+@app.put("/api/settings")
+def api_update_settings(payload: dict):
+    """Validates and persists analytics settings overrides in `app_settings`."""
+    settings = update_app_settings(payload)
+    summary_rows = get_all_artists_summary()
+    return {
+        "settings": settings,
+        "resolved_tiers": compute_tier_cutoffs_from_catalog(summary_rows=summary_rows, settings=settings),
+        "resolved_qwar": compute_qwar_benchmarks_from_catalog(summary_rows=summary_rows, settings=settings),
+        "allowed_cards": list(ALLOWED_DASHBOARD_CARD_KEYS),
+    }
+
+
+@app.post("/api/settings/reset")
+def api_reset_settings(payload: Optional[dict] = None):
+    """Resets all or one section of analytics settings overrides back to Python defaults."""
+    section = (payload or {}).get("section") if isinstance(payload, dict) else None
+    settings = reset_app_settings(section=section)
+    summary_rows = get_all_artists_summary()
+    return {
+        "settings": settings,
+        "resolved_tiers": compute_tier_cutoffs_from_catalog(summary_rows=summary_rows, settings=settings),
+        "resolved_qwar": compute_qwar_benchmarks_from_catalog(summary_rows=summary_rows, settings=settings),
+        "allowed_cards": list(ALLOWED_DASHBOARD_CARD_KEYS),
+    }
+
+
+@app.get("/api/settings/suggest-tiers")
+def api_suggest_tiers():
+    """Computes suggested Fisher-Jenks 1D natural breaks for Group and Solo Tier Lists."""
+    return compute_tier_cutoffs_from_catalog()
+
+
+@app.get("/api/settings/suggest-qwar")
+def api_suggest_qwar():
+    """Computes suggested Fisher-Jenks 1D natural breaks for Q-WAR & Quality Density bars."""
+    return compute_qwar_benchmarks_from_catalog()
 
 
 if __name__ == "__main__":

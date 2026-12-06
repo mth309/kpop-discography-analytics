@@ -56,6 +56,10 @@
                   class="px-3.5 py-1.5 rounded-md text-slate-400 hover:text-white transition">
             All Artist Dashboards
           </button>
+          <button id="subnav-analytics-settings" onclick="switchAnalyticsSubView('settings')"
+                  class="px-3.5 py-1.5 rounded-md text-slate-400 hover:text-white transition">
+            Analytics Settings
+          </button>
         </div>
       </div>
 
@@ -90,132 +94,6 @@
               </div>
             </div>
             <div id="analytics-artist-badges" class="flex flex-wrap items-center gap-1.5"></div>
-          </div>
-        </div>
-
-        <!-- Metric Cards Strip -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <!-- 1. Q-WAR Sabermetrics (Compacted Q-WAR & Q-WAR / Track) -->
-          <div class="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-2 flex flex-col justify-between">
-            <span class="text-xs text-slate-200 uppercase tracking-wider font-semibold">Q-WAR Metrics</span>
-            
-            <!-- Row 1: Catalog Total -->
-            <div class="pt-0.5 space-y-1">
-              <div class="flex items-baseline justify-between">
-                <span class="text-xs text-slate-400 font-medium">Career Total:</span>
-                <div class="flex items-baseline gap-1.5">
-                  <span id="stat-compacted-qwar" class="text-xl font-black text-indigo-500">--</span>
-                  <span class="text-slate-600 text-xs">pts</span>
-                </div>
-              </div>
-              <!-- 4-Zone Benchmark Bar: Slate (Developing) -> Emerald (Good) -> Sky (Great) -> Purple (Ultimate) -->
-              <div class="relative h-2 w-full bg-slate-900 rounded-full flex overflow-visible border border-slate-800/80" title="Milestones: 50 (Good) | 80 (Great) | 110 (Ultimate)">
-                <div id="bar-pts-seg-dev" class="h-full bg-slate-600 rounded-l-full transition-all duration-300" style="width: 35.7%;" title="Developing: <50 pts"></div>
-                <div id="bar-pts-seg-good" class="h-full bg-emerald-500/80 transition-all duration-300" style="width: 21.4%;" title="Good: 50–80 pts"></div>
-                <div id="bar-pts-seg-great" class="h-full bg-sky-400/80 transition-all duration-300" style="width: 21.4%;" title="Great: 80–110 pts"></div>
-                <div id="bar-pts-seg-ult" class="h-full bg-purple-400/80 rounded-r-full transition-all duration-300" style="width: 21.5%;" title="Ultimate: 110+ pts"></div>
-                <!-- Sliding Indicator Pin -->
-                <div id="qwar-pts-pin" class="transition-all duration-500 absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 bg-white rounded-full border-2 border-slate-950 shadow-md hidden" style="left: calc(0% - 7px);"></div>
-              </div>
-            </div>
-
-            <!-- Row 2: Quality Density -->
-            <div class="border-t border-slate-900 pt-1.5 space-y-1">
-              <div class="flex items-baseline justify-between text-slate-400">
-                <span class="text-xs text-slate-400 font-medium">Quality Density:</span>
-                <div class="flex items-baseline gap-1.5">
-                  <span id="stat-qwar-rate" class="font-black text-indigo-500">--</span>
-                  <span class="text-slate-600 text-xs">pts/track</span>
-                </div>
-              </div>
-              <!-- 4-Zone Benchmark Bar: Slate (Developing) -> Emerald (Good) -> Sky (Great) -> Purple (Ultimate) -->
-              <div class="relative h-2 w-full bg-slate-900 rounded-full flex overflow-visible border border-slate-800/80" title="Milestones: 1.0 (Good) | 1.4 (Great) | 2.0 (Ultimate)">
-                <div id="bar-rate-seg-dev" class="h-full bg-slate-600 rounded-l-full transition-all duration-300" style="width: 40%;" title="Developing: <1.0 pts/track"></div>
-                <div id="bar-rate-seg-good" class="h-full bg-emerald-500/80 transition-all duration-300" style="width: 16%;" title="Good: 1.0–1.4 pts/track"></div>
-                <div id="bar-rate-seg-great" class="h-full bg-sky-400/80 transition-all duration-300" style="width: 24%;" title="Great: 1.4–2.0 pts/track"></div>
-                <div id="bar-rate-seg-ult" class="h-full bg-purple-400/80 rounded-r-full transition-all duration-300" style="width: 20%;" title="Ultimate: 2.0+ pts/track"></div>
-                <!-- Sliding Indicator Pin -->
-                <div id="qwar-rate-pin" class="transition-all duration-500 absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 bg-white rounded-full border-2 border-slate-950 shadow-md hidden" style="left: calc(0% - 7px);"></div>
-              </div>
-            </div>
-          </div>
-
-          <!-- 2. Combined: Core vs. Overall Catalog Score & Hit Rate -->
-          <div class="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-1">
-            <span class="text-xs text-slate-200 uppercase tracking-wider font-semibold">Track Avg. & Hit Rate</span>
-            
-            <div class="flex items-baseline justify-between pt-0.5">
-              <span id="label-core-avg" class="text-xs text-slate-400 font-medium">Artist Only:</span>
-              <div class="flex items-baseline gap-1.5">
-                <span id="stat-group-avg" class="text-xl font-black text-indigo-500">--</span>
-                <span id="stat-group-hit-rate" class="text-xs font-bold text-emerald-500">(--%)</span>
-              </div>
-            </div>
-
-            <div class="flex items-baseline justify-between text-slate-400 border-t border-slate-900 pt-1">
-              <span class="text-xs text-slate-400 font-medium">All (+Solo/Unit):</span>
-              <div class="flex items-baseline gap-1.5">
-                <span id="stat-overall-avg" class="font-black text-indigo-500">--</span>
-                <span id="stat-overall-hit-rate" class="text-xs font-bold text-emerald-500">(--%)</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- 3. Perfect 5s (Core vs Overall) -->
-          <div class="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-1">
-            <span class="text-xs text-slate-200 uppercase tracking-wider font-semibold">Perfect 5⭐ Tracks</span>
-            
-            <div class="flex items-baseline justify-between pt-0.5">
-              <span id="label-core-perfect" class="text-xs text-slate-400 font-medium">Artist Only:</span>
-              <div class="flex items-baseline gap-1.5">
-                <span id="stat-group-perfect" class="text-xl font-black text-indigo-500">--</span>
-                <span id="stat-group-perfect-pct" class="text-xs font-bold text-emerald-500">(--%)</span>
-              </div>
-            </div>
-
-            <div class="flex items-baseline justify-between text-slate-400 border-t border-slate-900 pt-1">
-              <span class="text-xs text-slate-400 font-medium">All (+Solo/Unit):</span>
-              <div class="flex items-baseline gap-1.5">
-                <span id="stat-overall-perfect" class="font-black text-indigo-500">--</span>
-                <span id="stat-overall-perfect-pct" class="text-xs font-bold text-emerald-500">(--%)</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- 4. Combined Volume (Tracks & Albums) -->
-          <div class="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-1">
-            <span class="text-xs text-slate-200 uppercase tracking-wider font-semibold">Volume & Productivity</span>
-            
-            <div class="flex items-baseline justify-between pt-0.5">
-              <span class="text-xs text-slate-400 font-medium">Releases:</span>
-              <div class="flex items-baseline gap-1">
-                <span id="stat-total-albums" class="text-base font-black text-indigo-500">--</span>
-                <span class="text-slate-500 text-[11px]">included</span>
-                <span class="text-slate-600 text-xs">/</span>
-                <span id="stat-raw-albums" class="text-xs text-slate-200">--</span>
-              </div>
-            </div>
-
-            <div class="flex items-baseline justify-between text-slate-400 border-t border-slate-900 pt-1">
-              <span class="text-xs text-slate-400 font-medium">Tracks:</span>
-              <div class="flex items-baseline gap-1">
-                <span id="stat-total-tracks" class="text-base font-black text-indigo-500">--</span>
-                <span class="text-slate-500 text-[11px]">included</span>
-                <span class="text-slate-600 text-xs">/</span>
-                <span id="stat-raw-tracks" class="text-xs text-slate-200">--</span>
-              </div>
-            </div>
-            
-            <div class="flex items-baseline justify-between text-slate-400 border-t border-slate-900 pt-1">
-              <span class="text-xs text-slate-400 font-medium">Pacing:</span>
-              <div class="flex items-baseline gap-1.5">
-                <span id="stat-annual-rate" class="font-black text-sky-500 text-sm">--</span>
-                <span class="text-slate-500 text-[11px]">trk/yr</span>
-                <span class="text-slate-600 text-xs">/</span>
-                <span id="stat-active-years" class="font-mono font-bold text-sky-500 text-sm">--</span>
-                <span class="text-slate-500 text-[11px]">yrs</span>
-              </div>
-            </div>
           </div>
         </div>
 
@@ -281,6 +159,132 @@
 
           <div class="h-72 w-full relative">
             <canvas id="scoreChart"></canvas>
+          </div>
+        </div>
+
+        <!-- Metric Cards Strip (X-of-Y configurable, placed below Trajectory Chart) -->
+        <div id="deep-dive-cards-strip" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <!-- 1. Q-WAR Sabermetrics (Compacted Q-WAR & Q-WAR / Track) -->
+          <div id="deep-dive-card-qwar" class="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-2 flex flex-col justify-between">
+            <span class="text-xs text-slate-200 uppercase tracking-wider font-semibold">Q-WAR Metrics</span>
+            
+            <!-- Row 1: Catalog Total -->
+            <div class="pt-0.5 space-y-1">
+              <div class="flex items-baseline justify-between">
+                <span class="text-xs text-slate-400 font-medium">Career Total:</span>
+                <div class="flex items-baseline gap-1.5">
+                  <span id="stat-compacted-qwar" class="text-xl font-black text-indigo-500">--</span>
+                  <span class="text-slate-600 text-xs">pts</span>
+                </div>
+              </div>
+              <!-- 4-Zone Benchmark Bar: Slate (Developing) -> Emerald (Good) -> Sky (Great) -> Purple (Ultimate) -->
+              <div class="relative h-2 w-full bg-slate-900 rounded-full flex overflow-visible border border-slate-800/80" title="Milestones: 50 (Good) | 80 (Great) | 110 (Ultimate)">
+                <div id="bar-pts-seg-dev" class="h-full bg-slate-600 rounded-l-full transition-all duration-300" style="width: 35.7%;" title="Developing: <50 pts"></div>
+                <div id="bar-pts-seg-good" class="h-full bg-emerald-500/80 transition-all duration-300" style="width: 21.4%;" title="Good: 50–80 pts"></div>
+                <div id="bar-pts-seg-great" class="h-full bg-sky-400/80 transition-all duration-300" style="width: 21.4%;" title="Great: 80–110 pts"></div>
+                <div id="bar-pts-seg-ult" class="h-full bg-purple-400/80 rounded-r-full transition-all duration-300" style="width: 21.5%;" title="Ultimate: 110+ pts"></div>
+                <!-- Sliding Indicator Pin -->
+                <div id="qwar-pts-pin" class="transition-all duration-500 absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 bg-white rounded-full border-2 border-slate-950 shadow-md hidden" style="left: calc(0% - 7px);"></div>
+              </div>
+            </div>
+
+            <!-- Row 2: Quality Density -->
+            <div class="border-t border-slate-900 pt-1.5 space-y-1">
+              <div class="flex items-baseline justify-between text-slate-400">
+                <span class="text-xs text-slate-400 font-medium">Quality Density:</span>
+                <div class="flex items-baseline gap-1.5">
+                  <span id="stat-qwar-rate" class="font-black text-indigo-500">--</span>
+                  <span class="text-slate-600 text-xs">pts/track</span>
+                </div>
+              </div>
+              <!-- 4-Zone Benchmark Bar: Slate (Developing) -> Emerald (Good) -> Sky (Great) -> Purple (Ultimate) -->
+              <div class="relative h-2 w-full bg-slate-900 rounded-full flex overflow-visible border border-slate-800/80" title="Milestones: 1.0 (Good) | 1.4 (Great) | 2.0 (Ultimate)">
+                <div id="bar-rate-seg-dev" class="h-full bg-slate-600 rounded-l-full transition-all duration-300" style="width: 40%;" title="Developing: <1.0 pts/track"></div>
+                <div id="bar-rate-seg-good" class="h-full bg-emerald-500/80 transition-all duration-300" style="width: 16%;" title="Good: 1.0–1.4 pts/track"></div>
+                <div id="bar-rate-seg-great" class="h-full bg-sky-400/80 transition-all duration-300" style="width: 24%;" title="Great: 1.4–2.0 pts/track"></div>
+                <div id="bar-rate-seg-ult" class="h-full bg-purple-400/80 rounded-r-full transition-all duration-300" style="width: 20%;" title="Ultimate: 2.0+ pts/track"></div>
+                <!-- Sliding Indicator Pin -->
+                <div id="qwar-rate-pin" class="transition-all duration-500 absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 bg-white rounded-full border-2 border-slate-950 shadow-md hidden" style="left: calc(0% - 7px);"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. Combined: Core vs. Overall Catalog Score & Hit Rate -->
+          <div id="deep-dive-card-score_hit" class="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-1">
+            <span class="text-xs text-slate-200 uppercase tracking-wider font-semibold">Track Avg. & Hit Rate</span>
+            
+            <div class="flex items-baseline justify-between pt-0.5">
+              <span id="label-core-avg" class="text-xs text-slate-400 font-medium">Artist Only:</span>
+              <div class="flex items-baseline gap-1.5">
+                <span id="stat-group-avg" class="text-xl font-black text-indigo-500">--</span>
+                <span id="stat-group-hit-rate" class="text-xs font-bold text-emerald-500">(--%)</span>
+              </div>
+            </div>
+
+            <div class="flex items-baseline justify-between text-slate-400 border-t border-slate-900 pt-1">
+              <span class="text-xs text-slate-400 font-medium">All (+Solo/Unit):</span>
+              <div class="flex items-baseline gap-1.5">
+                <span id="stat-overall-avg" class="font-black text-indigo-500">--</span>
+                <span id="stat-overall-hit-rate" class="text-xs font-bold text-emerald-500">(--%)</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. Perfect 5s (Core vs Overall) -->
+          <div id="deep-dive-card-perfect_5" class="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-1">
+            <span class="text-xs text-slate-200 uppercase tracking-wider font-semibold">Perfect 5⭐ Tracks</span>
+            
+            <div class="flex items-baseline justify-between pt-0.5">
+              <span id="label-core-perfect" class="text-xs text-slate-400 font-medium">Artist Only:</span>
+              <div class="flex items-baseline gap-1.5">
+                <span id="stat-group-perfect" class="text-xl font-black text-indigo-500">--</span>
+                <span id="stat-group-perfect-pct" class="text-xs font-bold text-emerald-500">(--%)</span>
+              </div>
+            </div>
+
+            <div class="flex items-baseline justify-between text-slate-400 border-t border-slate-900 pt-1">
+              <span class="text-xs text-slate-400 font-medium">All (+Solo/Unit):</span>
+              <div class="flex items-baseline gap-1.5">
+                <span id="stat-overall-perfect" class="font-black text-indigo-500">--</span>
+                <span id="stat-overall-perfect-pct" class="text-xs font-bold text-emerald-500">(--%)</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4. Combined Volume (Tracks & Albums) -->
+          <div id="deep-dive-card-volume" class="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-1">
+            <span class="text-xs text-slate-200 uppercase tracking-wider font-semibold">Volume & Productivity</span>
+            
+            <div class="flex items-baseline justify-between pt-0.5">
+              <span class="text-xs text-slate-400 font-medium">Releases:</span>
+              <div class="flex items-baseline gap-1">
+                <span id="stat-total-albums" class="text-base font-black text-indigo-500">--</span>
+                <span class="text-slate-500 text-[11px]">included</span>
+                <span class="text-slate-600 text-xs">/</span>
+                <span id="stat-raw-albums" class="text-xs text-slate-200">--</span>
+              </div>
+            </div>
+
+            <div class="flex items-baseline justify-between text-slate-400 border-t border-slate-900 pt-1">
+              <span class="text-xs text-slate-400 font-medium">Tracks:</span>
+              <div class="flex items-baseline gap-1">
+                <span id="stat-total-tracks" class="text-base font-black text-indigo-500">--</span>
+                <span class="text-slate-500 text-[11px]">included</span>
+                <span class="text-slate-600 text-xs">/</span>
+                <span id="stat-raw-tracks" class="text-xs text-slate-200">--</span>
+              </div>
+            </div>
+            
+            <div class="flex items-baseline justify-between text-slate-400 border-t border-slate-900 pt-1">
+              <span class="text-xs text-slate-400 font-medium">Pacing:</span>
+              <div class="flex items-baseline gap-1.5">
+                <span id="stat-annual-rate" class="font-black text-sky-500 text-sm">--</span>
+                <span class="text-slate-500 text-[11px]">trk/yr</span>
+                <span class="text-slate-600 text-xs">/</span>
+                <span id="stat-active-years" class="font-mono font-bold text-sky-500 text-sm">--</span>
+                <span class="text-slate-500 text-[11px]">yrs</span>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -624,9 +628,6 @@
             </div>
           </div>
 
-          <!-- Category Leaders (Groups) -->
-          <div id="group-category-leaders" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
-
           <!-- Visual Tier List Card (Groups) -->
           <div id="group-tier-list-card" class="bg-slate-950 rounded-xl border border-slate-800 overflow-hidden">
             <div class="px-4 py-2.5 border-b border-slate-800/80 flex items-center justify-between gap-2 bg-slate-950">
@@ -634,10 +635,6 @@
                 <span class="text-xs font-semibold text-slate-200 uppercase tracking-wider">Group Tier Rankings</span>
                 <span id="group-tier-list-summary" class="text-[11px] text-slate-500 font-mono"></span>
               </div>
-              <button type="button" id="group-tier-list-toggle" onclick="toggleTierListVisibility('group')"
-                      class="text-[11px] text-slate-400 hover:text-slate-200 px-2 py-0.5 rounded border border-slate-800 hover:border-slate-700 transition">
-                Hide
-              </button>
             </div>
             <div id="group-tier-list-content">
               <div id="group-tier-list-body" class="divide-y divide-slate-800/80"></div>
@@ -721,9 +718,6 @@
             </div>
           </div>
 
-          <!-- Category Leaders (Soloists) -->
-          <div id="solo-category-leaders" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
-
           <!-- Visual Tier List Card (Soloists) -->
           <div id="solo-tier-list-card" class="bg-slate-950 rounded-xl border border-slate-800 overflow-hidden">
             <div class="px-4 py-2.5 border-b border-slate-800/80 flex items-center justify-between gap-2 bg-slate-950">
@@ -731,10 +725,6 @@
                 <span class="text-xs font-semibold text-slate-200 uppercase tracking-wider">Soloist Tier Rankings</span>
                 <span id="solo-tier-list-summary" class="text-[11px] text-slate-500 font-mono"></span>
               </div>
-              <button type="button" id="solo-tier-list-toggle" onclick="toggleTierListVisibility('solo')"
-                      class="text-[11px] text-slate-400 hover:text-slate-200 px-2 py-0.5 rounded border border-slate-800 hover:border-slate-700 transition">
-                Hide
-              </button>
             </div>
             <div id="solo-tier-list-content">
               <div id="solo-tier-list-body" class="divide-y divide-slate-800/80"></div>
@@ -785,7 +775,7 @@
               <thead class="bg-slate-950 uppercase text-[11px] text-slate-400 border-b border-slate-800 select-none align-bottom">
                 <tr>
                   <th onclick="sortArtistDashboardTable('solo', 'artist')" class="py-2.5 px-3 min-w-[130px] cursor-pointer hover:text-white"><span class="whitespace-nowrap">Artist ⬍</span></th>
-                  <th onclick="sortArtistDashboardTable('solo', 'parent_groups')" class="py-2.5 px-1.5 text-left cursor-pointer hover:text-white"><span class="whitespace-nowrap">Group(s) ⬍</span></th>
+                  <th onclick="sortArtistDashboardTable('solo', 'parent_groups')" class="py-2.5 px-1.5 w-[135px] min-w-[135px] max-w-[135px] text-left cursor-pointer hover:text-white"><span class="whitespace-nowrap">Group(s) ⬍</span></th>
                   <th onclick="sortArtistDashboardTable('solo', 'status')" class="py-2.5 px-1.5 cursor-pointer hover:text-white"><span class="whitespace-nowrap">Status ⬍</span></th>
                   <th onclick="sortArtistDashboardTable('solo', 'compacted_qwar')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight text-indigo-300"><span class="whitespace-nowrap">Q-WAR ⬍</span></th>
                   <th onclick="sortArtistDashboardTable('solo', 'qwar_per_track')" class="py-2.5 px-2 text-center cursor-pointer hover:text-white leading-tight text-indigo-300">Q-WAR<br><span class="whitespace-nowrap">Rate ⬍</span></th>
@@ -847,6 +837,315 @@
           </div>
         </div>
 
+        <!-- Category Leaders (Placed below table & pagination controls) -->
+        <div id="group-category-leaders" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2"></div>
+        <div id="solo-category-leaders" class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2"></div>
+
+      </section>
+
+      <!-- SUB-PANE D: ANALYTICS SETTINGS -->
+      <section id="analytics-pane-settings" class="hidden bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-lg space-y-6">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+          <div>
+            <h2 class="text-lg font-semibold text-white">Analytics &amp; Dashboard Settings</h2>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Settings are saved in the database to be shared across local and cloud instances of Discography & Analytics Tracker.
+            </p>
+          </div>
+          <div class="flex items-center gap-2.5 shrink-0">
+            <button type="button" onclick="resetAnalyticsSettings()"
+                    class="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium border border-slate-700 transition">
+              Reset All to Defaults
+            </button>
+            <button type="button" onclick="saveAnalyticsSettings()"
+                    class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-sm transition">
+              Save &amp; Apply
+            </button>
+          </div>
+        </div>
+
+        <div id="analytics-settings-status" class="text-xs text-slate-400 min-h-[1rem]"></div>
+
+        <!-- SECTION 1: APP-WIDE SCORING & GATES -->
+        <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-5 space-y-4">
+          <div class="flex items-center justify-between border-b border-slate-800/80 pb-3">
+            <div>
+              <h3 class="text-sm font-semibold text-indigo-300">1. Global Scoring &amp; Gates</h3>
+              <p class="text-[11px] text-slate-400 mt-0.5">Thresholds shared across Artist Deep Dives, Multi-Artist Comparisons, Artist Dashboards, and SonicTaste Predictions.</p>
+            </div>
+            <button type="button" onclick="resetAnalyticsSettings('app_wide')"
+                    class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] border border-slate-700 transition">
+              Reset Section
+            </button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl">
+            <div>
+              <label class="block text-xs text-slate-300 mb-1" for="set-hit-threshold">Hit Threshold</label>
+              <select id="set-hit-threshold"
+                      class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white focus:border-indigo-500 focus:outline-none">
+                <option value="1.0">1.0★</option>
+                <option value="1.5">1.5★</option>
+                <option value="2.0">2.0★</option>
+                <option value="2.5">2.5★</option>
+                <option value="3.0">3.0★</option>
+                <option value="3.5">3.5★</option>
+                <option value="4.0">4.0★</option>
+                <option value="4.5">4.5★</option>
+                <option value="5.0">5.0★</option>
+              </select>
+              <p class="text-[10px] text-slate-500 mt-1">What constitutes a "hit" for artist metrics and SonicTaste predictions (Default 3.5★).</p>
+            </div>
+            <div>
+              <label class="block text-xs text-slate-300 mb-1" for="set-rookie-gate">Q-WAR Rookie Gate (tracks)</label>
+              <input id="set-rookie-gate" type="number" step="1" min="1" max="50"
+                     class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white focus:border-indigo-500 focus:outline-none">
+              <p class="text-[10px] text-slate-500 mt-1">Scales Q-WAR below this track count (Default 12), to keep small catalogs from over-inflating.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- SECTION 2: ARTIST DEEP DIVE -->
+        <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-5 space-y-4">
+          <div class="flex items-center justify-between border-b border-slate-800/80 pb-3">
+            <div>
+              <h3 class="text-sm font-semibold text-indigo-300">2. Artist Deep Dive</h3>
+              <p class="text-[11px] text-slate-400 mt-0.5">Choose which performance metrics cards to display below the trajectory chart and customize Q-WAR milestones for both the chart and card.</p>
+            </div>
+            <button type="button" onclick="resetAnalyticsSettings('deep_dive')"
+                    class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] border border-slate-700 transition">
+              Reset Section
+            </button>
+          </div>
+          <div class="space-y-2 pb-2 border-b border-slate-800/80">
+            <div class="flex items-center justify-between">
+              <div class="text-xs font-semibold text-sky-400">Performance Metric Cards</div>
+              <span id="set-dd-cards-count-badge" class="text-xs font-medium text-emerald-400">4 / 4 shown</span>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <label class="flex items-center gap-2 bg-slate-900/80 border border-slate-800 rounded-lg px-3 py-2 cursor-pointer hover:border-slate-700">
+                <input type="checkbox" name="set-dd-card" value="qwar" onchange="updateDeepDiveCardPickerCount()" class="rounded border-slate-600 text-indigo-500">
+                <span class="text-slate-200">Q-WAR Metrics</span>
+              </label>
+              <label class="flex items-center gap-2 bg-slate-900/80 border border-slate-800 rounded-lg px-3 py-2 cursor-pointer hover:border-slate-700">
+                <input type="checkbox" name="set-dd-card" value="score_hit" onchange="updateDeepDiveCardPickerCount()" class="rounded border-slate-600 text-indigo-500">
+                <span class="text-slate-200">Track Avg. &amp; Hit Rate</span>
+              </label>
+              <label class="flex items-center gap-2 bg-slate-900/80 border border-slate-800 rounded-lg px-3 py-2 cursor-pointer hover:border-slate-700">
+                <input type="checkbox" name="set-dd-card" value="perfect_5" onchange="updateDeepDiveCardPickerCount()" class="rounded border-slate-600 text-indigo-500">
+                <span class="text-slate-200">Perfect 5⭐ Tracks</span>
+              </label>
+              <label class="flex items-center gap-2 bg-slate-900/80 border border-slate-800 rounded-lg px-3 py-2 cursor-pointer hover:border-slate-700">
+                <input type="checkbox" name="set-dd-card" value="volume" onchange="updateDeepDiveCardPickerCount()" class="rounded border-slate-600 text-indigo-500">
+                <span class="text-slate-200">Volume &amp; Productivity</span>
+              </label>
+            </div>
+          </div>
+          <div class="space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div class="text-xs font-semibold text-sky-400">Q-WAR &amp; Quality Density Thresholds</div>
+                <div class="text-[11px] text-slate-400">Auto uses Fisher-Jenks 4-zone natural breaks across ranked artists. This scales the break points with the catalog as total Q-WAR grows with new releases.</div>
+              </div>
+              <button id="btn-suggest-qwar" type="button" onclick="suggestQwarThresholds()"
+                      class="hidden shrink-0 whitespace-nowrap px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300 text-[11px] font-medium border border-slate-700 transition self-start sm:self-auto">
+                Suggest from Catalog
+              </button>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div class="space-y-3">
+                <div>
+                  <label class="block text-xs text-slate-300 mb-1" for="set-qwar-mode">Threshold Mode</label>
+                  <select id="set-qwar-mode" onchange="toggleQwarModeInputs()"
+                          class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white focus:border-indigo-500 focus:outline-none">
+                    <option value="auto">Automatic</option>
+                    <option value="manual">Manual / Custom</option>
+                  </select>
+                </div>
+                <div id="set-qwar-auto-info" class="bg-slate-900/70 border border-slate-800 rounded-lg px-3 py-2 text-[11px] text-slate-400 leading-relaxed">
+                  <div class="text-emerald-400 font-medium mb-0.5">Live Auto Thresholds:</div>
+                  <div id="set-qwar-auto-preview">Loading...</div>
+                </div>
+              </div>
+
+              <div id="set-qwar-manual-grid" class="space-y-2.5">
+                <div class="space-y-1">
+                  <div class="text-[11px] font-medium text-slate-300">Q-WAR Career Total Thresholds</div>
+                  <div class="grid grid-cols-4 gap-2">
+                    <div><label class="block text-[10px] text-slate-400">Good</label><input id="set-qwar-total-good" type="number" step="1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                    <div><label class="block text-[10px] text-slate-400">Great</label><input id="set-qwar-total-great" type="number" step="1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                    <div><label class="block text-[10px] text-slate-400">Ultimate</label><input id="set-qwar-total-ult" type="number" step="1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                    <div><label class="block text-[10px] text-slate-400">Max Scale</label><input id="set-qwar-total-max" type="number" step="1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                  </div>
+                </div>
+                <div class="space-y-1">
+                  <div class="text-[11px] font-medium text-slate-300">Q-WAR Rate (Quality Density) Thresholds</div>
+                  <div class="grid grid-cols-4 gap-2">
+                    <div><label class="block text-[10px] text-slate-400">Good</label><input id="set-qwar-rate-good" type="number" step="0.1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                    <div><label class="block text-[10px] text-slate-400">Great</label><input id="set-qwar-rate-great" type="number" step="0.1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                    <div><label class="block text-[10px] text-slate-400">Ultimate</label><input id="set-qwar-rate-ult" type="number" step="0.1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                    <div><label class="block text-[10px] text-slate-400">Max Scale</label><input id="set-qwar-rate-max" type="number" step="0.1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SECTION 3: MULTI-ARTIST COMPARISON -->
+        <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-5 space-y-2">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-semibold text-indigo-300">3. Multi-Artist Comparison</h3>
+              <p class="text-[11px] text-slate-400 mt-0.5">
+                Multi-Artist Comparison currently inherits the Global Hit Threshold and Rookie Gate, as well as the Q-WAR &amp; Quality Density Thresholds in Section 2.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- SECTION 4: ALL ARTIST DASHBOARDS -->
+        <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-5 space-y-6">
+          <div class="flex items-center justify-between border-b border-slate-800/80 pb-3">
+            <div>
+              <h3 class="text-sm font-semibold text-indigo-300">4. All Artist Dashboards</h3>
+              <p class="text-[11px] text-slate-400 mt-0.5">Controls Tier List thresholds and visibility, plus selection of Category Leader Cards.</p>
+            </div>
+            <button type="button" onclick="resetAnalyticsSettings('dashboards')"
+                    class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] border border-slate-700 transition">
+              Reset Section
+            </button>
+          </div>
+
+          <!-- 4A: Tier List Display & Thresholds -->
+          <div class="space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div class="text-xs font-semibold text-sky-400">Tier List Display &amp; Thresholds (S / A / B / C)</div>
+                <div class="text-[11px] text-slate-400">Auto uses Fisher-Jenks 4-zone natural breaks across ranked artists. This scales the break points with the catalog as total Q-WAR grows with new releases.</div>
+              </div>
+              <div class="flex items-center gap-3 shrink-0 whitespace-nowrap">
+                <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5">
+                  <input id="set-tier-show" type="checkbox" class="rounded border-slate-600 text-indigo-500">
+                  <span>Show Tier List</span>
+                </label>
+                <button id="btn-suggest-tiers" type="button" onclick="suggestTierThresholds()"
+                        class="hidden px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300 text-[11px] font-medium border border-slate-700 transition">
+                  Suggest from Catalog
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div class="space-y-3">
+                <div class="grid grid-cols-2 gap-4">
+                  <div>
+                    <label class="block text-xs text-slate-300 mb-1" for="set-tier-mode">Threshold Mode</label>
+                    <select id="set-tier-mode" onchange="toggleTierModeInputs()"
+                            class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white focus:border-indigo-500 focus:outline-none">
+                      <option value="auto">Automatic</option>
+                      <option value="manual">Manual / Custom</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-xs text-slate-300 mb-1" for="set-tier-min-tracks">Provisional / TBD Shelf (tracks)</label>
+                    <input id="set-tier-min-tracks" type="number" step="1" min="1" max="50"
+                           class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white focus:border-indigo-500 focus:outline-none">
+                  </div>
+                </div>
+                <div id="set-tier-auto-info" class="bg-slate-900/70 border border-slate-800 rounded-lg px-3 py-2 text-[11px] text-slate-400 leading-relaxed">
+                  <div class="text-emerald-300 font-medium mb-0.5">Live Auto Thresholds:</div>
+                  <div id="set-tier-auto-preview">Loading...</div>
+                </div>
+              </div>
+
+              <div id="set-tier-manual-grid" class="space-y-2.5">
+                <div>
+                  <div class="text-[11px] font-medium text-slate-300 mb-1">Group Thresholds</div>
+                  <div class="grid grid-cols-4 gap-2">
+                    <div><label class="block text-[10px] text-slate-400">S ≥</label><input id="set-tier-group-s" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                    <div><label class="block text-[10px] text-slate-400">A ≥</label><input id="set-tier-group-a" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                    <div><label class="block text-[10px] text-slate-400">B ≥</label><input id="set-tier-group-b" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                    <div><label class="block text-[10px] text-slate-400">C ≥</label><input id="set-tier-group-c" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                  </div>
+                </div>
+                <div>
+                  <div class="text-[11px] font-medium text-slate-300 mb-1">Soloist Thresholds</div>
+                  <div class="grid grid-cols-4 gap-2">
+                    <div><label class="block text-[10px] text-slate-400">S ≥</label><input id="set-tier-solo-s" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                    <div><label class="block text-[10px] text-slate-400">A ≥</label><input id="set-tier-solo-a" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                    <div><label class="block text-[10px] text-slate-400">B ≥</label><input id="set-tier-solo-b" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                    <div><label class="block text-[10px] text-slate-400">C ≥</label><input id="set-tier-solo-c" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4B: Category Leader Cards + Gates -->
+          <div class="border-t border-slate-800 pt-5 grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="text-xs font-semibold text-sky-400">Category Leader Cards (0–6)</div>
+                  <div class="text-[11px] text-slate-400">Displayed (or not) below the metrics table.</div>
+                </div>
+                <span id="set-cards-count-badge" class="text-xs font-medium text-emerald-400">6 / 6 shown</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2 text-xs">
+                <label class="flex items-center gap-2 bg-slate-900/80 border border-slate-800 rounded-lg px-3 py-2 cursor-pointer hover:border-slate-700">
+                  <input type="checkbox" name="set-leader-card" value="perfect_rate" onchange="updateCardPickerCount()" class="rounded border-slate-600 text-indigo-500">
+                  <span class="text-slate-200">Perfect (5★) Rate</span>
+                </label>
+                <label class="flex items-center gap-2 bg-slate-900/80 border border-slate-800 rounded-lg px-3 py-2 cursor-pointer hover:border-slate-700">
+                  <input type="checkbox" name="set-leader-card" value="title_avg" onchange="updateCardPickerCount()" class="rounded border-slate-600 text-indigo-500">
+                  <span class="text-slate-200">Title Track Avg</span>
+                </label>
+                <label class="flex items-center gap-2 bg-slate-900/80 border border-slate-800 rounded-lg px-3 py-2 cursor-pointer hover:border-slate-700">
+                  <input type="checkbox" name="set-leader-card" value="bside_avg" onchange="updateCardPickerCount()" class="rounded border-slate-600 text-indigo-500">
+                  <span class="text-slate-200">B-Side Track Avg</span>
+                </label>
+                <label class="flex items-center gap-2 bg-slate-900/80 border border-slate-800 rounded-lg px-3 py-2 cursor-pointer hover:border-slate-700">
+                  <input type="checkbox" name="set-leader-card" value="best_album" onchange="updateCardPickerCount()" class="rounded border-slate-600 text-indigo-500">
+                  <span class="text-slate-200">Best Album</span>
+                </label>
+                <label class="flex items-center gap-2 bg-slate-900/80 border border-slate-800 rounded-lg px-3 py-2 cursor-pointer hover:border-slate-700">
+                  <input type="checkbox" name="set-leader-card" value="hit_rate" onchange="updateCardPickerCount()" class="rounded border-slate-600 text-indigo-500">
+                  <span class="text-slate-200">Hit Rate (≥<span class="hit-threshold-display">3.5★</span>)</span>
+                </label>
+                <label class="flex items-center gap-2 bg-slate-900/80 border border-slate-800 rounded-lg px-3 py-2 cursor-pointer hover:border-slate-700">
+                  <input type="checkbox" name="set-leader-card" value="qwar_rate" onchange="updateCardPickerCount()" class="rounded border-slate-600 text-indigo-500">
+                  <span class="text-slate-200">Q-WAR Density</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="text-xs font-semibold text-sky-400">Leader Card Thresholds</div>
+                  <div class="text-[11px] text-slate-400">Minimum # of rated tracks required to qualify as a category leader.</div>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <label class="text-[11px] text-slate-400" for="set-leaders-topn">Top 'N':</label>
+                  <input id="set-leaders-topn" type="number" step="1" min="3" max="10" class="w-14 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white">
+                </div>
+              </div>
+              <div class="grid grid-cols-4 gap-2">
+                <div><label class="block text-[10px] text-slate-400">5★/Hit%/Q-WAR (Grp)</label><input id="set-leaders-group-perfect" type="number" step="1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                <div><label class="block text-[10px] text-slate-400">Title Tracks (Group)</label><input id="set-leaders-group-title" type="number" step="1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                <div><label class="block text-[10px] text-slate-400">B-Sides (Group)</label><input id="set-leaders-group-bside" type="number" step="1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                <div><label class="block text-[10px] text-slate-400">Best Album (Group)</label><input id="set-leaders-group-album" type="number" step="1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+              </div>
+              <div class="grid grid-cols-4 gap-2">
+                <div><label class="block text-[10px] text-slate-400">5★/Hit%/Q-WAR (Solo)</label><input id="set-leaders-solo-perfect" type="number" step="1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                <div><label class="block text-[10px] text-slate-400">Title Tracks (Solo)</label><input id="set-leaders-solo-title" type="number" step="1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                <div><label class="block text-[10px] text-slate-400">B-Sides (Solo)</label><input id="set-leaders-solo-bside" type="number" step="1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+                <div><label class="block text-[10px] text-slate-400">Best Album (Solo)</label><input id="set-leaders-solo-album" type="number" step="1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"></div>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
     </main>
 
@@ -1748,6 +2047,54 @@
         <button type="button" onclick="closeWatchlistModal()" class="text-xs text-slate-400 hover:text-white">Cancel</button>
         <button type="button" onclick="submitWatchlistEntry()" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-xs font-semibold transition">
           Save Prospect
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pre-Import Preview & Merge Modal -->
+  <div id="restore-preview-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-xl shadow-2xl max-w-lg w-full p-5 space-y-4">
+      <div class="flex items-start justify-between border-b border-slate-800 pb-3">
+        <div>
+          <h3 class="text-base font-semibold text-white">Pre-Import Backup Preview</h3>
+          <p id="restore-preview-filename" class="text-xs text-slate-400 font-mono mt-0.5"></p>
+        </div>
+        <button type="button" onclick="closeRestorePreviewModal()" class="text-slate-400 hover:text-white text-lg leading-none">&times;</button>
+      </div>
+
+      <div id="restore-preview-older-warning" class="hidden p-3 rounded-lg bg-rose-950/70 border border-rose-700/70 text-xs text-rose-200 leading-relaxed">
+        <strong>Warning:</strong> This backup appears <strong>older</strong> than your current database and contains no newer track scores. Overwriting will discard newer local changes!
+      </div>
+
+      <div class="grid grid-cols-2 gap-3 text-xs">
+        <div class="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-1">
+          <div class="text-[11px] font-semibold text-slate-400 uppercase">Current Database</div>
+          <div id="restore-preview-cur-counts" class="text-slate-200 font-mono"></div>
+          <div id="restore-preview-cur-date" class="text-[11px] text-slate-400"></div>
+        </div>
+        <div class="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-1">
+          <div class="text-[11px] font-semibold text-indigo-300 uppercase">Uploaded Backup</div>
+          <div id="restore-preview-inc-counts" class="text-slate-200 font-mono"></div>
+          <div id="restore-preview-inc-date" class="text-[11px] text-slate-400"></div>
+        </div>
+      </div>
+
+      <div id="restore-preview-diff" class="bg-slate-950/70 border border-slate-800 rounded-lg p-3 text-xs space-y-1.5 text-slate-300"></div>
+
+      <div class="text-[11px] text-slate-400 bg-slate-950/50 border border-slate-800/80 rounded-lg p-2.5 leading-relaxed">
+        <strong class="text-slate-300">Merge Latest Caveats:</strong> Combines all artists with their albums and tracks from both databases. Updates track ratings only when the uploaded score date is newer (dated beats undated). Does not merge roster, watchlist, or settings changes.<br>A <code class="font-mono text-slate-300">pre_restore</code> safety snapshot is always created first.
+      </div>
+
+      <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-800">
+        <button type="button" onclick="closeRestorePreviewModal()" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition">
+          Cancel
+        </button>
+        <button type="button" onclick="executeCatalogRestore('merge')" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">
+          Merge Latest Scores
+        </button>
+        <button type="button" onclick="executeCatalogRestore('overwrite')" class="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition">
+          Overwrite Current DB
         </button>
       </div>
     </div>

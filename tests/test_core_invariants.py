@@ -721,7 +721,7 @@ class TestCoreInvariants(unittest.TestCase):
             })
             alb = database.get_album_details(album_id)
             t1, t2 = alb["tracks"][0], alb["tracks"][1]
-            self.assertEqual(t1["last_scored_at"], today_str)
+            self.assertRegex(t1["last_scored_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
             self.assertIsNone(t2["last_scored_at"])
 
             # Backdate t1.last_scored_at to simulate an older rating
@@ -744,7 +744,7 @@ class TestCoreInvariants(unittest.TestCase):
             self.assertEqual(alb2["tracks"][0]["id"], t1["id"])
             self.assertEqual(alb2["tracks"][1]["id"], t2["id"])
             self.assertEqual(alb2["tracks"][0]["last_scored_at"], "2025-01-15")
-            self.assertEqual(alb2["tracks"][1]["last_scored_at"], today_str)
+            self.assertRegex(alb2["tracks"][1]["last_scored_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
             # 2. Inline rating endpoint: same rating preserves, new rating updates, None clears
             t1_new_id = alb2["tracks"][0]["id"]
@@ -752,7 +752,7 @@ class TestCoreInvariants(unittest.TestCase):
             self.assertEqual(database.get_album_details(album_id)["tracks"][0]["last_scored_at"], "2025-01-15")
 
             database.update_single_track_rating(t1_new_id, 5.0)
-            self.assertEqual(database.get_album_details(album_id)["tracks"][0]["last_scored_at"], today_str)
+            self.assertRegex(database.get_album_details(album_id)["tracks"][0]["last_scored_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
             database.update_single_track_rating(t1_new_id, None)
             self.assertIsNone(database.get_album_details(album_id)["tracks"][0]["last_scored_at"])
@@ -761,7 +761,7 @@ class TestCoreInvariants(unittest.TestCase):
             api_res = app.update_track_rating(t1_new_id, app.TrackScoreUpdate(rating=4.0))
             self.assertEqual(api_res["status"], "updated")
             self.assertEqual(api_res["rating"], 4.0)
-            self.assertEqual(api_res["last_scored_at"], today_str)
+            self.assertRegex(api_res["last_scored_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
         finally:
             with database.get_connection() as conn:
                 conn.execute("DELETE FROM artists WHERE name = '__TestScoredDateArtist__'")

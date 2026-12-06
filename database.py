@@ -10,13 +10,15 @@ This module is the core persistence layer of the K-Pop App. It manages:
   Quality-Weighted WAR (Q-WAR) statistical ranking engine.
 """
 
+import copy
+import json
 import math
 import os
 import re
 import sqlite3
 import sys
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple, Union
 from fetcher import ALT_LANG_PATTERN
@@ -33,6 +35,11 @@ DISABLE_WAL = os.environ.get("KPOP_DISABLE_WAL", "").lower() in ("1", "true", "y
 # ===========================================================================
 # 1. DATABASE CONNECTION & SCHEMA INITIALIZATION
 # ===========================================================================
+
+def _now_utc_iso() -> str:
+    """Returns current UTC timestamp in ISO-8601 format for `last_scored_at` ordering."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
 
 def is_alt_lang_text(text: Optional[str]) -> int:
     """Evaluates whether a title string indicates a localized alternate-language edition.
@@ -335,7 +342,7 @@ def commit_album_payload(payload: Dict[str, Any], album_id: Optional[int] = None
                 mb_release_group_id=mb_release_group_id
             )
 
-        today_str = date.today().isoformat()
+        today_str = _now_utc_iso()
         resolved_rows: List[Tuple[Optional[int], Dict[str, Any], str, Optional[float], int, str, Optional[str]]] = []
         claimed_ids: set[int] = set()
 
@@ -840,6 +847,9 @@ def get_full_catalog_json_data() -> Dict[str, Any]:
         cur.execute("SELECT * FROM artist_watchlist ORDER BY date_added DESC, id DESC")
         watchlist = [dict(r) for r in cur.fetchall()]
 
+        cur.execute("SELECT key, value_json, updated_at FROM app_settings ORDER BY key ASC")
+        app_settings_rows = [dict(r) for r in cur.fetchall()]
+
     return {
         "metadata": {
             "app": "K-Pop Discography Tracker",
@@ -857,7 +867,8 @@ def get_full_catalog_json_data() -> Dict[str, Any]:
         "albums": albums,
         "tracks": tracks,
         "artist_members": artist_members,
-        "artist_watchlist": watchlist
+        "artist_watchlist": watchlist,
+        "app_settings": app_settings_rows
     }
 
 
@@ -911,6 +922,14 @@ def restore_catalog_from_json(payload: Dict[str, Any]) -> Dict[str, int]:
             # Wipe in reverse dependency order
             for table_name in ("tracks", "albums", "artist_members", "artist_watchlist", "artists"):
                 cur.execute(f"DELETE FROM {table_name}")
+            if isinstance(payload.get("app_settings"), list):
+                cur.execute("DELETE FROM app_settings")
+                for srow in payload["app_settings"]:
+                    if isinstance(srow, dict) and srow.get("key") is not None and srow.get("value_json") is not None:
+                        cur.execute(
+                            "INSERT INTO app_settings (key, value_json, updated_at) VALUES (?, ?, ?)",
+                            (str(srow["key"]), str(srow["value_json"]), srow.get("updated_at")),
+                        )
 
             counts: Dict[str, int] = {}
             for table_name, cols, _req in _RESTORE_TABLE_SPECS:
@@ -994,7 +1013,312 @@ def restore_catalog_from_db(source_db_path: Union[str, Path]) -> Dict[str, int]:
         src_conn.close()
 
     checkpoint_wal()
+    init_db()
     return counts
+
+
+def _extract_incoming_catalog(
+    fmt: str,
+    payload: Optional[Dict[str, Any]] = None,
+    source_db_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """Reads artists, albums, and tracks from a validated .json payload or .db file."""
+    if fmt == "json":
+        if not isinstance(payload, dict):
+            raise ValueError("JSON root must be an object containing catalog tables.")
+        for tbl in ("artists", "albums", "tracks"):
+            if not isinstance(payload.get(tbl), list):
+                raise ValueError(f"Missing or invalid '{tbl}' array in JSON backup.")
+        return {
+            "artists": list(payload["artists"]),
+            "albums": list(payload["albums"]),
+            "tracks": list(payload["tracks"]),
+        }
+
+    src_path = Path(source_db_path or "").resolve()
+    if not src_path.exists():
+        raise ValueError("Uploaded database file could not be found.")
+    src_conn = sqlite3.connect(f"file:{src_path}?mode=ro", uri=True)
+    src_conn.row_factory = sqlite3.Row
+    try:
+        integrity_row = src_conn.execute("PRAGMA integrity_check;").fetchone()
+        if not integrity_row or str(integrity_row[0]).lower() != "ok":
+            raise ValueError("Database integrity check failed.")
+        existing_tables = {
+            r[0] for r in src_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        for req in ("artists", "albums", "tracks"):
+            if req not in existing_tables:
+                raise ValueError(f"Database is missing required table: {req}")
+        return {
+            "artists": [dict(r) for r in src_conn.execute("SELECT * FROM artists").fetchall()],
+            "albums": [dict(r) for r in src_conn.execute("SELECT * FROM albums").fetchall()],
+            "tracks": [dict(r) for r in src_conn.execute("SELECT * FROM tracks").fetchall()],
+        }
+    finally:
+        src_conn.close()
+
+
+def _normalize_score_ts(val: Optional[str]) -> str:
+    return str(val or "").strip()
+
+
+def _incoming_beats_current(
+    inc_rating: Optional[float],
+    inc_ts: Optional[str],
+    cur_rating: Optional[float],
+    cur_ts: Optional[str],
+) -> Optional[str]:
+    """Returns 'incoming', 'current', or None (equal/tie) for track rating precedence."""
+    if inc_rating is None and cur_rating is None:
+        return None
+    if inc_rating is not None and cur_rating is None:
+        return "incoming"
+    if inc_rating is None and cur_rating is not None:
+        return "current"
+    if float(inc_rating) == float(cur_rating):
+        return None
+    n_inc = _normalize_score_ts(inc_ts)
+    n_cur = _normalize_score_ts(cur_ts)
+    if n_inc and not n_cur:
+        return "incoming"
+    if n_cur and not n_inc:
+        return "current"
+    if n_inc > n_cur:
+        return "incoming"
+    if n_cur > n_inc:
+        return "current"
+    return "tie"
+
+
+def _build_natural_track_index(
+    artists: List[Dict[str, Any]],
+    albums: List[Dict[str, Any]],
+    tracks: List[Dict[str, Any]],
+) -> Dict[Tuple[str, str, str, str], Dict[str, Any]]:
+    artist_by_id = {int(a["id"]): a for a in artists if a.get("id") is not None}
+    album_by_id = {int(al["id"]): al for al in albums if al.get("id") is not None}
+    index: Dict[Tuple[str, str, str, str], Dict[str, Any]] = {}
+    for tr in tracks:
+        al = album_by_id.get(tr.get("album_id"))
+        if not al:
+            continue
+        ar = artist_by_id.get(al.get("artist_id"))
+        if not ar:
+            continue
+        key = (
+            str(ar.get("name") or "").strip().casefold(),
+            str(al.get("title") or "").strip().casefold(),
+            str(al.get("album_type") or "EP").strip().casefold(),
+            str(tr.get("title") or "").strip().casefold(),
+        )
+        index[key] = tr
+    return index
+
+
+def preview_catalog_restore(
+    fmt: str,
+    payload: Optional[Dict[str, Any]] = None,
+    source_db_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Dry-run comparison of an uploaded backup vs. the current live catalog."""
+    inc = _extract_incoming_catalog(fmt, payload=payload, source_db_path=source_db_path)
+    with get_connection() as conn:
+        cur_artists = [dict(r) for r in conn.execute("SELECT * FROM artists").fetchall()]
+        cur_albums = [dict(r) for r in conn.execute("SELECT * FROM albums").fetchall()]
+        cur_tracks = [dict(r) for r in conn.execute("SELECT * FROM tracks").fetchall()]
+
+    inc_idx = _build_natural_track_index(inc["artists"], inc["albums"], inc["tracks"])
+    cur_idx = _build_natural_track_index(cur_artists, cur_albums, cur_tracks)
+
+    newer_in_upload = 0
+    newer_in_current = 0
+    same_ts_conflicts = 0
+    only_in_upload_tracks = 0
+    only_in_current_tracks = 0
+
+    for key, inc_tr in inc_idx.items():
+        cur_tr = cur_idx.get(key)
+        if not cur_tr:
+            only_in_upload_tracks += 1
+            continue
+        winner = _incoming_beats_current(
+            inc_tr.get("rating"),
+            inc_tr.get("last_scored_at"),
+            cur_tr.get("rating"),
+            cur_tr.get("last_scored_at"),
+        )
+        if winner == "incoming":
+            newer_in_upload += 1
+        elif winner == "current":
+            newer_in_current += 1
+        elif winner == "tie":
+            same_ts_conflicts += 1
+
+    for key in cur_idx:
+        if key not in inc_idx:
+            only_in_current_tracks += 1
+
+    inc_dates = [_normalize_score_ts(t.get("last_scored_at")) for t in inc["tracks"] if t.get("last_scored_at")]
+    cur_dates = [_normalize_score_ts(t.get("last_scored_at")) for t in cur_tracks if t.get("last_scored_at")]
+    inc_max_ts = max(inc_dates) if inc_dates else None
+    cur_max_ts = max(cur_dates) if cur_dates else None
+
+    appears_older = bool(
+        (newer_in_upload == 0 and only_in_upload_tracks == 0 and (newer_in_current > 0 or only_in_current_tracks > 0))
+        or (inc_max_ts and cur_max_ts and inc_max_ts < cur_max_ts and newer_in_upload == 0)
+    )
+
+    return {
+        "incoming_counts": {
+            "artists": len(inc["artists"]),
+            "albums": len(inc["albums"]),
+            "tracks": len(inc["tracks"]),
+        },
+        "current_counts": {
+            "artists": len(cur_artists),
+            "albums": len(cur_albums),
+            "tracks": len(cur_tracks),
+        },
+        "newer_in_upload": newer_in_upload,
+        "newer_in_current": newer_in_current,
+        "same_ts_conflicts": same_ts_conflicts,
+        "only_in_upload_tracks": only_in_upload_tracks,
+        "only_in_current_tracks": only_in_current_tracks,
+        "incoming_max_scored_at": inc_max_ts,
+        "current_max_scored_at": cur_max_ts,
+        "appears_older": appears_older,
+    }
+
+
+def merge_catalog_from_backup(
+    fmt: str,
+    payload: Optional[Dict[str, Any]] = None,
+    source_db_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, int]:
+    """Merges missing artists/albums/tracks and newer `last_scored_at` ratings from backup."""
+    inc = _extract_incoming_catalog(fmt, payload=payload, source_db_path=source_db_path)
+    inc_artists_by_id = {int(a["id"]): a for a in inc["artists"] if a.get("id") is not None}
+    inc_albums_by_id = {int(al["id"]): al for al in inc["albums"] if al.get("id") is not None}
+
+    stats = {
+        "artists_added": 0,
+        "albums_added": 0,
+        "tracks_added": 0,
+        "tracks_updated": 0,
+        "kept_current": 0,
+    }
+
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur_artist_map = {
+            str(r["name"]).strip().casefold(): int(r["id"])
+            for r in cur.execute("SELECT id, name FROM artists").fetchall()
+        }
+
+        for a in inc["artists"]:
+            a_name = str(a.get("name") or "").strip()
+            if not a_name:
+                continue
+            a_key = a_name.casefold()
+            if a_key not in cur_artist_map:
+                cur.execute(
+                    """
+                    INSERT INTO artists (name, debut_year, generation, status, artist_type, parent_groups)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        a_name,
+                        a.get("debut_year"),
+                        a.get("generation"),
+                        a.get("status") or "Active",
+                        a.get("artist_type") or "group",
+                        a.get("parent_groups"),
+                    ),
+                )
+                cur_artist_map[a_key] = int(cur.lastrowid)
+                stats["artists_added"] += 1
+
+        cur_album_map = {
+            (int(r["artist_id"]), str(r["title"]).strip().casefold(), str(r["album_type"] or "EP").strip().casefold()): int(r["id"])
+            for r in cur.execute("SELECT id, artist_id, title, album_type FROM albums").fetchall()
+        }
+
+        inc_album_to_cur_id: Dict[int, int] = {}
+        for al in inc["albums"]:
+            inc_ar = inc_artists_by_id.get(al.get("artist_id"))
+            if not inc_ar:
+                continue
+            cur_ar_id = cur_artist_map.get(str(inc_ar.get("name") or "").strip().casefold())
+            if cur_ar_id is None:
+                continue
+            al_title = str(al.get("title") or "").strip()
+            al_type = str(al.get("album_type") or "EP").strip()
+            al_key = (cur_ar_id, al_title.casefold(), al_type.casefold())
+            if al_key not in cur_album_map:
+                cur.execute(
+                    """
+                    INSERT INTO albums (artist_id, title, release_date, album_type, mb_release_group_id)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (cur_ar_id, al_title, al.get("release_date"), al_type, al.get("mb_release_group_id")),
+                )
+                cur_album_map[al_key] = int(cur.lastrowid)
+                stats["albums_added"] += 1
+            if al.get("id") is not None:
+                inc_album_to_cur_id[int(al["id"])] = cur_album_map[al_key]
+
+        cur_track_map: Dict[Tuple[int, str], Dict[str, Any]] = {}
+        for r in cur.execute("SELECT id, album_id, title, rating, last_scored_at, notes FROM tracks").fetchall():
+            cur_track_map[(int(r["album_id"]), str(r["title"]).strip().casefold())] = dict(r)
+
+        for tr in inc["tracks"]:
+            cur_al_id = inc_album_to_cur_id.get(tr.get("album_id"))
+            if cur_al_id is None:
+                continue
+            tr_title = str(tr.get("title") or "").strip()
+            if not tr_title:
+                continue
+            t_key = (cur_al_id, tr_title.casefold())
+            existing = cur_track_map.get(t_key)
+            if not existing:
+                cur.execute(
+                    """
+                    INSERT INTO tracks (album_id, track_number, title, rating, is_title_track, track_type, notes, last_scored_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        cur_al_id,
+                        tr.get("track_number"),
+                        tr_title,
+                        tr.get("rating"),
+                        1 if tr.get("is_title_track") else 0,
+                        tr.get("track_type") or "core",
+                        tr.get("notes"),
+                        tr.get("last_scored_at"),
+                    ),
+                )
+                stats["tracks_added"] += 1
+            else:
+                winner = _incoming_beats_current(
+                    tr.get("rating"),
+                    tr.get("last_scored_at"),
+                    existing.get("rating"),
+                    existing.get("last_scored_at"),
+                )
+                if winner == "incoming":
+                    merged_notes = existing.get("notes") or tr.get("notes")
+                    cur.execute(
+                        "UPDATE tracks SET rating = ?, last_scored_at = ?, notes = ? WHERE id = ?",
+                        (tr.get("rating"), tr.get("last_scored_at"), merged_notes, existing["id"]),
+                    )
+                    stats["tracks_updated"] += 1
+                else:
+                    stats["kept_current"] += 1
+
+        conn.commit()
+    checkpoint_wal()
+    return stats
 
 
 def get_existing_artist_albums(artist_name: str) -> List[Dict[str, Any]]:
@@ -1556,7 +1880,7 @@ def update_single_track_rating(track_id: int, rating: Optional[float]) -> bool:
         elif old_rating == rating:
             new_scored_at = row["last_scored_at"]
         else:
-            new_scored_at = date.today().isoformat()
+            new_scored_at = _now_utc_iso()
 
         cur.execute(
             "UPDATE tracks SET rating = ?, last_scored_at = ? WHERE id = ?",
@@ -1754,6 +2078,9 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
         Dict[str, Any]: Comprehensive summary metrics dictionary containing album trend points,
             Q-WAR scores, productivity pacing, roster/parent affiliations, and histogram data.
     """
+    settings = get_app_settings()
+    hit_threshold = float(settings.get("hit_threshold", 3.5))
+    rookie_gate_tracks = int(settings.get("rookie_gate_tracks", 12))
     with get_connection() as conn:
         cur = conn.cursor()
 
@@ -1956,14 +2283,14 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
                         stat["skips"] += 1
                     skips += 1
 
-                if r >= 3.5:
+                if r >= hit_threshold:
                     playable_tracks += 1
 
                 ttype = row["track_type"]
                 if is_own and ttype == "core":
                     group_rated += 1
                     group_rating_sum += r
-                    if r >= 3.5:
+                    if r >= hit_threshold:
                         group_playable += 1
                     if r == 5.0:
                         group_perfect += 1
@@ -1972,14 +2299,14 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
                 if is_title == 1:
                     t_cnt += 1
                     t_rating_sum += r
-                    if r >= 3.5:
+                    if r >= hit_threshold:
                         t_play += 1
                     if r == 5.0:
                         t_perfect += 1
                 elif ttype in ("core", "solo", "unit"):
                     b_cnt += 1
                     b_rating_sum += r
-                    if r >= 3.5:
+                    if r >= hit_threshold:
                         b_play += 1
                     if r == 5.0:
                         b_perfect += 1
@@ -2015,6 +2342,7 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
                 avg_rating=running_avg,
                 four_halves=cum_four_halves,
                 three_halves=cum_three_halves,
+                rookie_gate_tracks=rookie_gate_tracks,
             )
             a["cumulative_qwar"] = running_qwar["compacted_qwar"]
             a["cumulative_legacy_qwar"] = running_qwar["legacy_qwar"]
@@ -2111,6 +2439,7 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
             avg_rating=overall_avg,
             four_halves=four_halves,
             three_halves=three_halves,
+            rookie_gate_tracks=rookie_gate_tracks,
         )
 
         return {
@@ -2198,6 +2527,7 @@ def calculate_qwar_metrics(
     avg_rating: float,
     four_halves: int = 0,
     three_halves: int = 0,
+    rookie_gate_tracks: int = 12,
 ) -> Dict[str, float]:
     """Computes Quality-Weighted WAR (Q-WAR) metrics and listening density.
 
@@ -2263,7 +2593,8 @@ def calculate_qwar_metrics(
         }
 
     quality_multiplier = (avg_rating / 4.0) ** 1.5
-    gate = min(1.0, total_tracks / 12.0)
+    gate_denom = max(1.0, float(rookie_gate_tracks or 12))
+    gate = min(1.0, total_tracks / gate_denom)
 
     # 1. Uncompacted Legacy Points
     legacy_qwar = raw_points * quality_multiplier * gate
@@ -2294,6 +2625,9 @@ def get_all_artists_summary() -> List[Dict[str, Any]]:
         List[Dict[str, Any]]: List of artist summary dictionaries containing Q-WAR scores,
             track counts, hit rates, perfect 5 counts and percentages, career pacing, and affiliations.
     """
+    settings = get_app_settings()
+    hit_threshold = float(settings.get("hit_threshold", 3.5))
+    rookie_gate_tracks = int(settings.get("rookie_gate_tracks", 12))
     with get_connection() as conn:
         cur = conn.cursor()
 
@@ -2361,7 +2695,7 @@ def get_all_artists_summary() -> List[Dict[str, Any]]:
                 SUM(tr.rating) AS overall_rating_sum,
                 ROUND(AVG(tr.rating), 2) AS overall_avg,
                 ROUND(AVG(CASE WHEN COALESCE(tr.track_type, 'core') = 'core' THEN tr.rating END), 2) AS group_avg,
-                COUNT(CASE WHEN tr.rating >= 3.5 THEN 1 END) AS playable_tracks,
+                COUNT(CASE WHEN tr.rating >= ? THEN 1 END) AS playable_tracks,
                 COUNT(CASE WHEN tr.rating >= 5.0 THEN 1 END) AS overall_perfect,
                 COUNT(CASE WHEN tr.rating >= 5.0 AND COALESCE(tr.track_type, 'core') = 'core' THEN 1 END) AS group_perfect,
                 
@@ -2387,7 +2721,7 @@ def get_all_artists_summary() -> List[Dict[str, Any]]:
                 AND {CANONICAL_UNIQUE_TRACK_SQL}
             GROUP BY ar.id
             ORDER BY ar.name COLLATE NOCASE ASC
-        """)
+        """, (hit_threshold,))
 
         rows = cur.fetchall()
         
@@ -2459,7 +2793,7 @@ def get_all_artists_summary() -> List[Dict[str, Any]]:
                     if dr is not None:
                         total_rated += 1
                         overall_rating_sum += dr
-                        if dr >= 3.5:
+                        if dr >= hit_threshold:
                             playable += 1
                         if dr >= 5.0:
                             overall_perfect += 1
@@ -2513,6 +2847,7 @@ def get_all_artists_summary() -> List[Dict[str, Any]]:
                 avg_rating=overall_avg,
                 four_halves=four_halves,
                 three_halves=three_halves,
+                rookie_gate_tracks=rookie_gate_tracks,
             )
 
             # Parent groups for soloists
@@ -2616,3 +2951,408 @@ def sync_soloist_affiliations(
         )
     else:
         cur.execute("UPDATE artist_members SET solo_artist_id = NULL WHERE solo_artist_id = ?", (soloist_id,))
+
+
+# ===========================================================================
+# 5. APPLICATION SETTINGS & FISHER-JENKS NATURAL BREAKS (BACKLOG #22)
+# ===========================================================================
+
+ALLOWED_DEEP_DIVE_CARD_KEYS = (
+    "qwar",
+    "score_hit",
+    "perfect_5",
+    "volume",
+)
+
+ALLOWED_DASHBOARD_CARD_KEYS = (
+    "perfect_rate",
+    "title_avg",
+    "bside_avg",
+    "best_album",
+    "hit_rate",
+    "qwar_rate",
+)
+
+DEFAULT_APP_SETTINGS: Dict[str, Any] = {
+    "hit_threshold": 3.5,
+    "rookie_gate_tracks": 12,
+    "deep_dive": {
+        "cards": ["qwar", "score_hit", "perfect_5", "volume"],
+    },
+    "tier_list": {
+        "show_tier_list": True,
+        "mode": "auto",
+        "min_rated_tracks": 12,
+        "auto_min_artists": 8,
+        "group": {"S": 100.0, "A": 85.0, "B": 60.0, "C": 40.0},
+        "solo": {"S": 70.0, "A": 50.0, "B": 38.0, "C": 25.0},
+    },
+    "qwar_benchmarks": {
+        "mode": "auto",
+        "catalogTotal": {"maxScale": 140.0, "good": 50.0, "great": 80.0, "ultimate": 110.0},
+        "qualityDensity": {"maxScale": 2.5, "good": 1.0, "great": 1.4, "ultimate": 2.0},
+    },
+    "category_leaders": {
+        "topN": 5,
+        "cards": ["perfect_rate", "title_avg", "bside_avg", "best_album"],
+        "group": {
+            "minPerfectTracks": 12,
+            "minTitleTracks": 8,
+            "minBsideTracks": 12,
+            "minAlbumTracks": 8,
+        },
+        "solo": {
+            "minPerfectTracks": 12,
+            "minTitleTracks": 3,
+            "minBsideTracks": 6,
+            "minAlbumTracks": 8,
+        },
+    },
+}
+
+
+def _deep_merge_dicts(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+    """Recursively merges override keys into a deep copy of base."""
+    result = copy.deepcopy(base)
+    for key, val in override.items():
+        if isinstance(val, dict) and isinstance(result.get(key), dict):
+            result[key] = _deep_merge_dicts(result[key], val)
+        else:
+            result[key] = copy.deepcopy(val)
+    return result
+
+
+def compute_qwar_benchmarks_from_catalog(
+    summary_rows: Optional[List[Dict[str, Any]]] = None,
+    settings: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Computes Auto (Fisher-Jenks) 4-zone Good/Great/Ultimate cutoffs for Q-WAR & Density."""
+    cfg = settings or get_app_settings()
+    qb = cfg.get("qwar_benchmarks", DEFAULT_APP_SETTINGS["qwar_benchmarks"])
+    tl = cfg.get("tier_list", DEFAULT_APP_SETTINGS["tier_list"])
+    min_rated = int(cfg.get("rookie_gate_tracks", 12))
+    auto_min_artists = int(tl.get("auto_min_artists", 8))
+    rows = summary_rows if summary_rows is not None else get_all_artists_summary()
+
+    ranked = [r for r in rows if int(r.get("total_rated_tracks") or 0) >= min_rated]
+    totals = [float(r.get("compacted_qwar", 0.0)) for r in ranked]
+    rates = [float(r.get("qwar_per_track", 0.0)) for r in ranked]
+
+    result: Dict[str, Any] = {}
+    for metric_key, vals, pad_step, dec in (
+        ("catalogTotal", totals, 10.0, 0),
+        ("qualityDensity", rates, 0.3, 1),
+    ):
+        fallback = dict(qb.get(metric_key, DEFAULT_APP_SETTINGS["qwar_benchmarks"][metric_key]))
+        if len(vals) >= auto_min_artists and len(set(round(v, 3) for v in vals)) >= 4:
+            cuts = fisher_jenks_thresholds(vals, num_classes=4)
+            ult, great, good = cuts[0], cuts[1], cuts[2]
+            if ult > great > good > 0:
+                max_val = max(vals)
+                max_scale = round(max(ult + pad_step, max_val * 1.08), dec)
+                result[metric_key] = {
+                    "cutoffs": {
+                        "good": good,
+                        "great": great,
+                        "ultimate": ult,
+                        "maxScale": float(max_scale),
+                    },
+                    "sample_count": len(vals),
+                    "used_fallback": False,
+                }
+                continue
+        result[metric_key] = {
+            "cutoffs": fallback,
+            "sample_count": len(vals),
+            "used_fallback": True,
+        }
+    return result
+
+
+def get_app_settings() -> Dict[str, Any]:
+    """Loads persisted user settings from `app_settings`, merged over Python defaults."""
+    settings = copy.deepcopy(DEFAULT_APP_SETTINGS)
+    try:
+        with get_connection() as conn:
+            row_exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_settings'"
+            ).fetchone()
+            if not row_exists:
+                return settings
+            rows = conn.execute("SELECT key, value_json FROM app_settings").fetchall()
+    except sqlite3.Error:
+        return settings
+
+    overrides: Dict[str, Any] = {}
+    for row in rows:
+        try:
+            overrides[row["key"]] = json.loads(row["value_json"])
+        except (ValueError, TypeError):
+            continue
+    return _deep_merge_dicts(settings, overrides)
+
+
+def update_app_settings(updates: Dict[str, Any]) -> Dict[str, Any]:
+    """Validates, persists, and returns updated settings in `app_settings`."""
+    from datetime import datetime, timezone
+
+    merged = _deep_merge_dicts(get_app_settings(), updates or {})
+
+    # Validate & clamp core invariants
+    hit = float(merged.get("hit_threshold", 3.5))
+    merged["hit_threshold"] = round(min(5.0, max(1.0, hit)), 1)
+    merged["rookie_gate_tracks"] = max(1, int(merged.get("rookie_gate_tracks", 12)))
+
+    dd = merged.get("deep_dive", {})
+    raw_dd_cards = [c for c in (dd.get("cards") if isinstance(dd.get("cards"), list) else []) if c in ALLOWED_DEEP_DIVE_CARD_KEYS]
+    seen_dd: List[str] = []
+    for c in raw_dd_cards:
+        if c not in seen_dd:
+            seen_dd.append(c)
+    dd["cards"] = seen_dd
+    merged["deep_dive"] = dd
+
+    tl = merged.get("tier_list", {})
+    tl["show_tier_list"] = bool(tl.get("show_tier_list", True))
+    tl["mode"] = "manual" if str(tl.get("mode", "auto")).lower() == "manual" else "auto"
+    tl["min_rated_tracks"] = max(1, int(tl.get("min_rated_tracks", 12)))
+    tl["auto_min_artists"] = max(5, int(tl.get("auto_min_artists", 8)))
+    for scope in ("group", "solo"):
+        t = tl.get(scope, {})
+        c_val = round(float(t.get("C", 25.0)), 1)
+        b_val = max(c_val + 0.1, round(float(t.get("B", c_val + 10.0)), 1))
+        a_val = max(b_val + 0.1, round(float(t.get("A", b_val + 10.0)), 1))
+        s_val = max(a_val + 0.1, round(float(t.get("S", a_val + 10.0)), 1))
+        tl[scope] = {"S": s_val, "A": a_val, "B": b_val, "C": c_val}
+
+    qb = merged.get("qwar_benchmarks", {})
+    qb["mode"] = "manual" if str(qb.get("mode", "auto")).lower() == "manual" else "auto"
+    for metric in ("catalogTotal", "qualityDensity"):
+        b = qb.get(metric, {})
+        good = max(0.1, round(float(b.get("good", 1.0)), 2))
+        great = max(good + 0.1, round(float(b.get("great", good + 0.4)), 2))
+        ult = max(great + 0.1, round(float(b.get("ultimate", great + 0.6)), 2))
+        max_sc = max(ult + 0.1, round(float(b.get("maxScale", ult + 0.5)), 2))
+        qb[metric] = {"maxScale": max_sc, "good": good, "great": great, "ultimate": ult}
+
+    cl = merged.get("category_leaders", {})
+    cl["topN"] = max(3, min(10, int(cl.get("topN", 5))))
+    raw_cards = [c for c in (cl.get("cards") if isinstance(cl.get("cards"), list) else []) if c in ALLOWED_DASHBOARD_CARD_KEYS]
+    seen_cards: List[str] = []
+    for c in raw_cards:
+        if c not in seen_cards:
+            seen_cards.append(c)
+    cl["cards"] = seen_cards
+    for scope in ("group", "solo"):
+        g = cl.get(scope, {})
+        for gate_k in ("minPerfectTracks", "minTitleTracks", "minBsideTracks", "minAlbumTracks"):
+            g[gate_k] = max(1, int(g.get(gate_k, 1)))
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with get_connection() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value_json TEXT NOT NULL,
+                updated_at TEXT
+            )
+            """
+        )
+        for key in ("hit_threshold", "rookie_gate_tracks", "deep_dive", "tier_list", "qwar_benchmarks", "category_leaders"):
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value_json = excluded.value_json,
+                    updated_at = excluded.updated_at
+                """,
+                (key, json.dumps(merged[key]), now_iso),
+            )
+        conn.commit()
+    return merged
+
+
+SETTINGS_SECTION_KEYS: Dict[str, Tuple[str, ...]] = {
+    "app_wide": ("hit_threshold", "rookie_gate_tracks"),
+    "deep_dive": ("deep_dive", "qwar_benchmarks"),
+    "compare": (),
+    "dashboards": ("category_leaders", "tier_list"),
+}
+
+
+def reset_app_settings(section: Optional[str] = None) -> Dict[str, Any]:
+    """Clears persisted overrides (all or a specific section) from `app_settings`."""
+    with get_connection() as conn:
+        row_exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_settings'"
+        ).fetchone()
+        if row_exists:
+            if section and section in SETTINGS_SECTION_KEYS:
+                keys = SETTINGS_SECTION_KEYS[section]
+                if keys:
+                    placeholders = ",".join("?" for _ in keys)
+                    conn.execute(f"DELETE FROM app_settings WHERE key IN ({placeholders})", keys)
+                    conn.commit()
+            else:
+                conn.execute("DELETE FROM app_settings")
+                conn.commit()
+    return get_app_settings() if section else copy.deepcopy(DEFAULT_APP_SETTINGS)
+
+
+def fisher_jenks_thresholds(values: List[float], num_classes: int = 5) -> List[float]:
+    """Computes exact 1D Fisher-Jenks natural breaks as descending gap-midpoint cutoffs."""
+    sorted_vals = sorted(float(v) for v in values)
+    n = len(sorted_vals)
+    if n < num_classes:
+        raise ValueError(f"Need at least {num_classes} values for {num_classes}-tier Fisher-Jenks breaks.")
+
+    # Prefix sums for O(1) segment variance lookup: S1 = sum(x), S2 = sum(x^2)
+    s1 = [0.0] * (n + 1)
+    s2 = [0.0] * (n + 1)
+    for i, val in enumerate(sorted_vals, start=1):
+        s1[i] = s1[i - 1] + val
+        s2[i] = s2[i - 1] + val * val
+
+    def seg_ssd(start: int, end: int) -> float:
+        count = end - start + 1
+        sum_x = s1[end + 1] - s1[start]
+        sum_x2 = s2[end + 1] - s2[start]
+        return max(0.0, sum_x2 - (sum_x * sum_x) / count)
+
+    inf = float("inf")
+    dp = [[inf] * n for _ in range(num_classes + 1)]
+    back = [[0] * n for _ in range(num_classes + 1)]
+
+    for i in range(n):
+        dp[1][i] = seg_ssd(0, i)
+
+    for k in range(2, num_classes + 1):
+        for i in range(k - 1, n):
+            best_cost = inf
+            best_split = k - 2
+            for j in range(k - 2, i):
+                cost = dp[k - 1][j] + seg_ssd(j + 1, i)
+                if cost < best_cost:
+                    best_cost = cost
+                    best_split = j
+            dp[k][i] = best_cost
+            back[k][i] = best_split
+
+    boundaries: List[float] = []
+    idx = n - 1
+    for k in range(num_classes, 1, -1):
+        split = back[k][idx]
+        low_val = sorted_vals[split]
+        high_val = sorted_vals[split + 1]
+        mid = (low_val + high_val) / 2.0
+        clean_int = float(round(mid))
+        clean_half = round(mid * 2.0) / 2.0
+        clean_tenth = round(mid, 1)
+        if low_val < clean_int < high_val:
+            cutoff = clean_int
+        elif low_val < clean_half < high_val:
+            cutoff = clean_half
+        elif low_val < clean_tenth < high_val:
+            cutoff = clean_tenth
+        else:
+            cutoff = round(mid, 2)
+        boundaries.append(cutoff)
+        idx = split
+    return boundaries
+
+
+def fisher_jenks_breaks(values: List[float], num_classes: int = 5) -> Dict[str, float]:
+    """Computes exact 1D Fisher-Jenks natural breaks for S/A/B/C/D tiers."""
+    boundaries = fisher_jenks_thresholds(values, num_classes=num_classes)
+    return {
+        "S": boundaries[0],
+        "A": boundaries[1],
+        "B": boundaries[2],
+        "C": boundaries[3],
+    }
+
+
+def compute_tier_cutoffs_from_catalog(
+    summary_rows: Optional[List[Dict[str, Any]]] = None,
+    settings: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Computes Auto (Fisher-Jenks) S/A/B/C tier cutoffs with sample-size fallback."""
+    cfg = settings or get_app_settings()
+    tl = cfg.get("tier_list", DEFAULT_APP_SETTINGS["tier_list"])
+    min_rated = int(tl.get("min_rated_tracks", 12))
+    auto_min_artists = int(tl.get("auto_min_artists", 8))
+    rows = summary_rows if summary_rows is not None else get_all_artists_summary()
+
+    result: Dict[str, Any] = {}
+    for scope in ("group", "solo"):
+        scores = [
+            math.sqrt(max(0.0, float(r.get("compacted_qwar", 0.0))) * max(0.0, float(r.get("qwar_per_track", 0.0)) * 50.0))
+            for r in rows
+            if (r.get("artist_type") or "group") == scope and int(r.get("total_rated_tracks") or 0) >= min_rated
+        ]
+        fallback = dict(tl.get(scope, DEFAULT_APP_SETTINGS["tier_list"][scope]))
+        if len(scores) >= auto_min_artists and len(set(round(s, 3) for s in scores)) >= 5:
+            cutoffs = fisher_jenks_breaks(scores, num_classes=5)
+            # Ensure strictly descending cutoffs even with tied rounded values
+            if cutoffs["S"] > cutoffs["A"] > cutoffs["B"] > cutoffs["C"]:
+                result[scope] = {
+                    "cutoffs": cutoffs,
+                    "sample_count": len(scores),
+                    "used_fallback": False,
+                }
+                continue
+        result[scope] = {
+            "cutoffs": fallback,
+            "sample_count": len(scores),
+            "used_fallback": True,
+        }
+    return result
+
+
+def compute_qwar_benchmarks_from_catalog(
+    summary_rows: Optional[List[Dict[str, Any]]] = None,
+    settings: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Computes Auto (Fisher-Jenks) 4-zone Good/Great/Ultimate cutoffs for Q-WAR & Density."""
+    cfg = settings or get_app_settings()
+    qb = cfg.get("qwar_benchmarks", DEFAULT_APP_SETTINGS["qwar_benchmarks"])
+    tl = cfg.get("tier_list", DEFAULT_APP_SETTINGS["tier_list"])
+    min_rated = int(cfg.get("rookie_gate_tracks", 12))
+    auto_min_artists = int(tl.get("auto_min_artists", 8))
+    rows = summary_rows if summary_rows is not None else get_all_artists_summary()
+
+    ranked = [r for r in rows if int(r.get("total_rated_tracks") or 0) >= min_rated]
+    totals = [float(r.get("compacted_qwar", 0.0)) for r in ranked]
+    rates = [float(r.get("qwar_per_track", 0.0)) for r in ranked]
+
+    result: Dict[str, Any] = {}
+    for metric_key, vals, pad_step, dec in (
+        ("catalogTotal", totals, 10.0, 0),
+        ("qualityDensity", rates, 0.3, 1),
+    ):
+        fallback = dict(qb.get(metric_key, DEFAULT_APP_SETTINGS["qwar_benchmarks"][metric_key]))
+        if len(vals) >= auto_min_artists and len(set(round(v, 3) for v in vals)) >= 4:
+            cuts = fisher_jenks_thresholds(vals, num_classes=4)
+            ult, great, good = cuts[0], cuts[1], cuts[2]
+            if ult > great > good > 0:
+                max_val = max(vals)
+                max_scale = round(max(ult + pad_step, max_val * 1.08), dec)
+                result[metric_key] = {
+                    "cutoffs": {
+                        "good": good,
+                        "great": great,
+                        "ultimate": ult,
+                        "maxScale": float(max_scale),
+                    },
+                    "sample_count": len(vals),
+                    "used_fallback": False,
+                }
+                continue
+        result[metric_key] = {
+            "cutoffs": fallback,
+            "sample_count": len(vals),
+            "used_fallback": True,
+        }
+    return result
