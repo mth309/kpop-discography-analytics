@@ -30,3 +30,5 @@ notes to self.txt
 .env
 .env.*
 *.log
+DEPLOY_CLOUD_RUN.md
+UPDATE_AND_REDEPLOY.md

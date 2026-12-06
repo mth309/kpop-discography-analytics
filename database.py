@@ -11,6 +11,7 @@ This module is the core persistence layer of the K-Pop App. It manages:
 """
 
 import math
+import os
 import re
 import sqlite3
 import sys
@@ -25,7 +26,8 @@ _SOURCE_DIR = Path(__file__).resolve().parent
 RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", _SOURCE_DIR))
 DATA_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else _SOURCE_DIR
 BASE_DIR = DATA_DIR
-DB_NAME = str(DATA_DIR / "kpop_ratings.db")
+DB_NAME = os.environ.get("KPOP_DB_PATH") or str(DATA_DIR / "kpop_ratings.db")
+DISABLE_WAL = os.environ.get("KPOP_DISABLE_WAL", "").lower() in ("1", "true", "yes")
 
 
 # ===========================================================================
@@ -121,7 +123,7 @@ def init_db(schema_file: Optional[Union[str, Path]] = None) -> None:
         if "last_scored_at" not in track_cols:
             conn.execute("ALTER TABLE tracks ADD COLUMN last_scored_at TEXT")
         conn.commit()
-        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA journal_mode = DELETE;" if DISABLE_WAL else "PRAGMA journal_mode = WAL;")
         conn.execute("PRAGMA user_version = 1;")
         conn.commit()
 
@@ -131,6 +133,8 @@ def checkpoint_wal() -> None:
 
     Ensures zero pending write lag before database file backups or downloads.
     """
+    if DISABLE_WAL:
+        return
     with get_connection() as conn:
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
         conn.commit()

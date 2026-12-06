@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+venv/
+.venv/
+backups/
+kpop_ratings.db*
+tests/
+audits/
+docs/
+.git/
+.gitignore
+*.md
+!README.md

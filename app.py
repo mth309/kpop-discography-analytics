@@ -59,6 +59,7 @@ from database import (
     update_watchlist_prediction,
 )
 from backup import create_snapshot
+from auth import configure_google_auth
 
 STC_SERVER_PORT = int(os.environ.get("STC_SERVER_PORT") or os.environ.get("MTC_SERVER_PORT", "5001"))
 
@@ -137,6 +138,7 @@ app = FastAPI(
     description="Discography catalog, score tracker, and comprehensive career analytics engine.",
     lifespan=_lifespan,
 )
+configure_google_auth(app)
 app.mount("/static", StaticFiles(directory=str(database.RESOURCE_DIR / "static")), name="static")
 
 

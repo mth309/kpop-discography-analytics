@@ -17,7 +17,7 @@ from pathlib import Path
 import database
 
 BASE_DIR = database.DATA_DIR
-BACKUP_DIR = BASE_DIR / "backups"
+BACKUP_DIR = Path(os.environ["KPOP_BACKUP_DIR"]) if os.environ.get("KPOP_BACKUP_DIR") else (BASE_DIR / "backups")
 
 CORE_FILES = [
     "app.py",
