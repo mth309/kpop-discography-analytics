@@ -328,6 +328,29 @@ class TestIngestionAndHelpers(unittest.TestCase):
         validated = app.AlbumPayload(**meta)
         self.assertEqual(validated.album_type, "EP")
 
+    def test_fetch_album_metadata_accepts_mbid_and_urls(self):
+        """Bare UUIDs and MusicBrainz release/release-group URLs bypass title search."""
+        fake_payload = {"artist": "FIFTY FIFTY", "title": "Love Tune", "album_type": "EP", "tracks": []}
+        with patch("fetcher.get_tracklist_for_release_group", return_value=fake_payload) as mock_rg:
+            res_uuid = fetcher.fetch_album_metadata("FIFTY FIFTY", "66c34d80-7ec0-4597-b0c0-0f8911b7e55d")
+            self.assertEqual(res_uuid["title"], "Love Tune")
+            mock_rg.assert_called_once_with("66c34d80-7ec0-4597-b0c0-0f8911b7e55d", fallback_artist="FIFTY FIFTY")
+
+            mock_rg.reset_mock()
+            res_url = fetcher.fetch_album_metadata(
+                "FIFTY FIFTY",
+                "https://musicbrainz.org/release-group/66c34d80-7ec0-4597-b0c0-0f8911b7e55d",
+            )
+            self.assertEqual(res_url["title"], "Love Tune")
+            mock_rg.assert_called_once_with("66c34d80-7ec0-4597-b0c0-0f8911b7e55d", fallback_artist="FIFTY FIFTY")
+
+        # Bare UUID that returns None as release-group falls back to direct release lookup
+        with patch("fetcher.get_tracklist_for_release_group", return_value=None), \
+             patch("fetcher.get_album_tracklist", return_value=fake_payload) as mock_rel:
+            res_rel = fetcher.fetch_album_metadata("FIFTY FIFTY", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            self.assertEqual(res_rel["title"], "Love Tune")
+            mock_rel.assert_called_once_with("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", fallback_artist="FIFTY FIFTY")
+
 
 if __name__ == "__main__":
     unittest.main()

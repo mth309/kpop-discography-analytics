@@ -273,7 +273,7 @@ def search_release(artist: str, album: str) -> Optional[Dict[str, Any]]:
     
     data = _make_request(url, params={"query": query, "fmt": "json"})
     
-    releases = data.get("releases", [])
+    releases = data.get("releases") or []
     best = _pick_best_release(releases)
     if not best:
         return None
@@ -357,16 +357,62 @@ def get_album_tracklist(mbid: str, fallback_artist: Optional[str] = None, rg_id:
     }
 
 
+_MBID_URL_RE = re.compile(
+    r"(?:https?://(?:[\w.-]+\.)?musicbrainz\.org/(release-group|release)/)?([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
+    re.IGNORECASE,
+)
+
+
+def _parse_album_mbid(album_input: str) -> Tuple[Optional[str], Optional[str]]:
+    """Extracts (kind, uuid) when `album_input` is a MusicBrainz URL or bare UUID.
+
+    Returns ("release-group" | "release" | "auto", uuid) or (None, None).
+    """
+    cleaned = (album_input or "").strip()
+    if not cleaned:
+        return None, None
+    # Match bare UUID or full musicbrainz.org/release(-group)/<uuid> URL
+    if re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", cleaned):
+        return "auto", cleaned.lower()
+    m = re.search(
+        r"musicbrainz\.org/(release-group|release)/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if m:
+        return m.group(1).lower(), m.group(2).lower()
+    return None, None
+
+
 def fetch_album_metadata(artist: str, album: str) -> Optional[Dict[str, Any]]:
     """Convenience helper combining release search and tracklist retrieval for single import.
 
+    Supports both standard album title queries and direct MusicBrainz release-group
+    or release MBIDs / URLs (tried as release-group first when ambiguous, falling
+    back to direct release lookup).
+
     Args:
         artist: Artist name string.
-        album: Album title string.
+        album: Album title string, MusicBrainz UUID, or MusicBrainz release(-group) URL.
 
     Returns:
         Optional[Dict[str, Any]]: Structured album payload or None if not found.
     """
+    kind, mbid = _parse_album_mbid(album)
+    if mbid:
+        if kind == "release":
+            return get_album_tracklist(mbid, fallback_artist=artist)
+        if kind == "release-group":
+            return get_tracklist_for_release_group(mbid, fallback_artist=artist)
+        # Bare UUID: try release-group first (most common), fall back to release MBID
+        try:
+            rg_res = get_tracklist_for_release_group(mbid, fallback_artist=artist)
+            if rg_res:
+                return rg_res
+        except requests.HTTPError:
+            pass
+        return get_album_tracklist(mbid, fallback_artist=artist)
+
     search_res = search_release(artist, album)
     if not search_res:
         return None
@@ -442,7 +488,7 @@ def get_tracklist_for_release_group(rg_id: str, fallback_artist: str) -> Optiona
     """
     url = f"{BASE_URL}/release?release-group={rg_id}&limit=15&fmt=json"
     data = _make_request(url)
-    releases = data.get("releases", [])
+    releases = data.get("releases") or []
     best = _pick_best_release(releases)
     if not best:
         return None
