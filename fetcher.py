@@ -278,13 +278,14 @@ def search_release(artist: str, album: str) -> Optional[Dict[str, Any]]:
     if not best:
         return None
         
+    best_credits = best.get("artist-credit") or []
     return {
         "mbid": best["id"],
-        "title": normalize_title_quotes(best.get("title")),
-        "artist": best.get("artist-credit", [{}])[0].get("name", artist),
-        "date": best.get("date", ""),
-        "country": best.get("country", ""),
-        "track_count": best.get("track-count", 0),
+        "title": normalize_title_quotes(best.get("title") or ""),
+        "artist": (best_credits[0].get("name") if best_credits else None) or artist,
+        "date": best.get("date") or "",
+        "country": best.get("country") or "",
+        "track_count": best.get("track-count") or 0,
     }
 
 
@@ -312,27 +313,27 @@ def get_album_tracklist(mbid: str, fallback_artist: Optional[str] = None, rg_id:
     url = f"{BASE_URL}/release/{mbid}?inc=recordings+release-groups+artist-credits&fmt=json"
     data = _make_request(url)
     
-    release_group = data.get("release-group", {})
+    release_group = data.get("release-group") or {}
     actual_rg_id = rg_id or release_group.get("id")
-    primary_type = release_group.get("primary-type", "EP")
+    primary_type = release_group.get("primary-type") or "EP"
     if primary_type == "Album":
         primary_type = "LP"
 
-    album_title = normalize_title_quotes(data.get("title", ""))
-    artist_credits = data.get("artist-credit", [])
-    artist_name = artist_credits[0].get("name") if artist_credits else fallback_artist
+    album_title = normalize_title_quotes(data.get("title") or "")
+    artist_credits = data.get("artist-credit") or []
+    artist_name = (artist_credits[0].get("name") if artist_credits else None) or fallback_artist
 
     tracks = []
     seen_titles = set()
 
     # Prioritize audio CD media to avoid duplicate DVD track titles
-    media_list = data.get("media", [])
+    media_list = data.get("media") or []
     audio_media = [m for m in media_list if m.get("format") not in ("DVD", "DVD-Video", "Blu-ray")]
     selected_media = audio_media if audio_media else media_list
 
     for media in selected_media:
-        for track in media.get("tracks", []):
-            t_title = normalize_title_quotes(track.get("title", ""))
+        for track in (media.get("tracks") or []):
+            t_title = normalize_title_quotes(track.get("title") or "")
             if not t_title or t_title.lower() in seen_titles:
                 continue
             seen_titles.add(t_title.lower())
@@ -402,7 +403,7 @@ def get_artist_discography(artist_name: str) -> List[Dict[str, Any]]:
     IGNORED_SECONDARY = {"live", "remix", "compilation", "dj-mix", "mixtape/street"}
 
     for rg in release_groups:
-        secondary_types = {st.lower() for st in rg.get("secondary-types", []) if st}
+        secondary_types = {st.lower() for st in (rg.get("secondary-types") or []) if st}
         if secondary_types & IGNORED_SECONDARY:
             continue
 

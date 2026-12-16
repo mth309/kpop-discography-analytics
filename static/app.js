@@ -1295,6 +1295,17 @@ async function directEditArtist(artistId) {
   startEditArtist(artistId);
 }
 
+async function readErrorDetail(res, fallbackMsg) {
+  try {
+    const body = await res.json();
+    if (body && body.detail) return body.detail;
+  } catch (_) {
+    const txt = await res.text().catch(() => "");
+    if (txt) return txt;
+  }
+  return `${fallbackMsg} (HTTP ${res.status})`;
+}
+
 async function fetchAlbum() {
   const artist = document.getElementById("search-artist").value.trim();
   const album = document.getElementById("search-album").value.trim();
@@ -1309,7 +1320,9 @@ async function fetchAlbum() {
 
   try {
     const res = await fetch(`/api/fetch?artist=${encodeURIComponent(artist)}&album=${encodeURIComponent(album)}`);
-    if (!res.ok) throw new Error((await res.json()).detail || "Failed to fetch album");
+    if (!res.ok) {
+      throw new Error(await readErrorDetail(res, "Failed to fetch album"));
+    }
     const data = await res.json();
     populateForm(data, null);
     status.className = "text-sm mt-3 text-emerald-400";
@@ -1366,7 +1379,7 @@ async function fetchDiscography() {
 
   try {
     const res = await fetch(`/api/artist-discography?artist=${encodeURIComponent(bulkArtist)}`);
-    if (!res.ok) throw new Error((await res.json()).detail || "Failed to load discography");
+    if (!res.ok) throw new Error(await readErrorDetail(res, "Failed to load discography"));
     const data = await res.json();
     renderDiscographyList(data.releases);
     status.classList.add("hidden");

@@ -312,6 +312,22 @@ class TestIngestionAndHelpers(unittest.TestCase):
                 conn.execute("DELETE FROM artists WHERE name = ?", (artist_name,))
                 conn.commit()
 
+    def test_fetch_release_null_primary_type_falls_back_to_ep(self):
+        """MusicBrainz returning primary-type: null must fall back to 'EP' for AlbumPayload."""
+        mock_release = {
+            "id": "rel-1",
+            "title": "Love Tune",
+            "date": "2024-09-20",
+            "release-group": {"id": "rg-1", "primary-type": None},
+            "artist-credit": [{"name": "FIFTY FIFTY"}],
+            "media": [{"format": "Digital Media", "tracks": [{"title": "SOS"}]}],
+        }
+        with patch("fetcher._make_request", return_value=mock_release):
+            meta = fetcher.get_album_tracklist("rel-1", fallback_artist="FIFTY FIFTY")
+        self.assertEqual(meta["album_type"], "EP")
+        validated = app.AlbumPayload(**meta)
+        self.assertEqual(validated.album_type, "EP")
+
 
 if __name__ == "__main__":
     unittest.main()
