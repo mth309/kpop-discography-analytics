@@ -149,39 +149,40 @@ class TestIOAndBackups(unittest.TestCase):
         self.assertIn("sqlite3", res.media_type)
 
     def test_csv_export_headers_and_column_alignment(self):
-        """Verifies CSV export contains all 17 schema columns in exact alignment (Backlog #9)."""
+        """Verifies CSV export contains all 18 schema columns in exact alignment (Backlog #9)."""
         res = app.export_csv()
         content = res.body.decode("utf-8")
         reader = csv.reader(io.StringIO(content))
         rows = list(reader)
 
         expected_headers = [
-            "Artist", "Artist Type", "Affiliated Groups", "Generation", "Debut Year", "Artist Status", "Members",
+            "Artist", "Artist Type", "Country", "Affiliated Groups", "Generation", "Debut Year", "Artist Status", "Members",
             "Album Title", "Album Type", "Release Date", "MB Release Group ID",
             "Track Number", "Track Title", "Track Type", "Title Track", "Rating", "Notes"
         ]
         self.assertEqual(rows[0], expected_headers)
-        self.assertEqual(len(rows[0]), 17)
+        self.assertEqual(len(rows[0]), 18)
 
         # Verify Track 1 Row: IVE - Baddie
         track1 = rows[1]
-        self.assertEqual(len(track1), 17)
+        self.assertEqual(len(track1), 18)
         self.assertEqual(track1[0], "IVE")
         self.assertEqual(track1[1], "group")
-        self.assertEqual(track1[2], "")  # No affiliated groups for group
-        self.assertEqual(track1[3], "Gen 4")
-        self.assertEqual(track1[4], "2021")
-        self.assertEqual(track1[5], "Active")
-        self.assertIn("Wonyoung", track1[6])
-        self.assertEqual(track1[7], "I'VE MINE")
-        self.assertEqual(track1[8], "EP")
-        self.assertEqual(track1[9], "2023-10-13")
-        self.assertEqual(track1[10], "mb-rg-uuid-1234")
-        self.assertEqual(track1[11], "1")
-        self.assertEqual(track1[12], "Baddie")
-        self.assertEqual(track1[13], "core")
-        self.assertEqual(track1[14], "Yes")
-        self.assertEqual(track1[15], "5.0")
+        self.assertEqual(track1[2], "")  # Country unset in fixture
+        self.assertEqual(track1[3], "")  # No affiliated groups for group
+        self.assertEqual(track1[4], "Gen 4")
+        self.assertEqual(track1[5], "2021")
+        self.assertEqual(track1[6], "Active")
+        self.assertIn("Wonyoung", track1[7])
+        self.assertEqual(track1[8], "I'VE MINE")
+        self.assertEqual(track1[9], "EP")
+        self.assertEqual(track1[10], "2023-10-13")
+        self.assertEqual(track1[11], "mb-rg-uuid-1234")
+        self.assertEqual(track1[12], "1")
+        self.assertEqual(track1[13], "Baddie")
+        self.assertEqual(track1[14], "core")
+        self.assertEqual(track1[15], "Yes")
+        self.assertEqual(track1[16], "5.0")
 
     def test_csv_sanitization_and_formula_injection(self):
         """Verifies leading formula triggers (=, +, -, @) are sanitized with single quote prefix."""
@@ -191,15 +192,15 @@ class TestIOAndBackups(unittest.TestCase):
         rows = list(reader)
 
         # Row 1 notes: '=1+1 Dangerous Formula' -> should start with "'="
-        row1_notes = rows[1][16]
+        row1_notes = rows[1][17]
         self.assertTrue(row1_notes.startswith("'="), f"Expected formula quote prefix, got: {row1_notes}")
 
         # Row 2 notes: '+CMD() Test Note' -> should start with "'+'
-        row2_notes = rows[2][16]
+        row2_notes = rows[2][17]
         self.assertTrue(row2_notes.startswith("'+"), f"Expected formula quote prefix, got: {row2_notes}")
 
         # Row 3 notes: '-Minus Prefix' -> should start with "'-"
-        row3_notes = rows[3][16]
+        row3_notes = rows[3][17]
         self.assertTrue(row3_notes.startswith("'-"), f"Expected formula quote prefix, got: {row3_notes}")
 
     def test_app_snapshot_endpoint_and_backup_creation(self):

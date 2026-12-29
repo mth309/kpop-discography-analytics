@@ -126,9 +126,16 @@ def init_db(schema_file: Optional[Union[str, Path]] = None) -> None:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(artists)").fetchall()}
         if "parent_groups" not in cols:
             conn.execute("ALTER TABLE artists ADD COLUMN parent_groups TEXT")
+        if "country" not in cols:
+            conn.execute("ALTER TABLE artists ADD COLUMN country TEXT")
         track_cols = {r["name"] for r in conn.execute("PRAGMA table_info(tracks)").fetchall()}
         if "last_scored_at" not in track_cols:
             conn.execute("ALTER TABLE tracks ADD COLUMN last_scored_at TEXT")
+        wl_cols = {r["name"] for r in conn.execute("PRAGMA table_info(artist_watchlist)").fetchall()}
+        if "debut_year" not in wl_cols:
+            conn.execute("ALTER TABLE artist_watchlist ADD COLUMN debut_year INTEGER")
+        if "country" not in wl_cols:
+            conn.execute("ALTER TABLE artist_watchlist ADD COLUMN country TEXT")
         conn.commit()
         conn.execute("PRAGMA journal_mode = DELETE;" if DISABLE_WAL else "PRAGMA journal_mode = WAL;")
         conn.execute("PRAGMA user_version = 1;")
@@ -675,6 +682,7 @@ def get_paginated_library_artists(
             a.generation, 
             a.status,
             a.artist_type,
+            a.country,
             COUNT(DISTINCT al.id) AS album_count,
             COUNT(DISTINCT t.id) AS track_count,
             ROUND(AVG(t.rating), 2) AS avg_rating,
@@ -785,6 +793,7 @@ def get_csv_export_data() -> Tuple[Dict[int, List[str]], List[Dict[str, Any]]]:
                 ar.id AS artist_id,
                 ar.name AS artist,
                 COALESCE(ar.artist_type, 'group') AS artist_type,
+                ar.country,
                 ar.generation,
                 ar.debut_year,
                 COALESCE(ar.status, 'Active') AS artist_status,
@@ -873,11 +882,11 @@ def get_full_catalog_json_data() -> Dict[str, Any]:
 
 
 _RESTORE_TABLE_SPECS = (
-    ("artists", ("id", "name", "debut_year", "generation", "status", "artist_type", "parent_groups"), ("name",)),
+    ("artists", ("id", "name", "debut_year", "generation", "status", "artist_type", "country", "parent_groups"), ("name",)),
     ("albums", ("id", "artist_id", "title", "release_date", "album_type", "mb_release_group_id"), ("artist_id", "title")),
     ("tracks", ("id", "album_id", "track_number", "title", "rating", "is_title_track", "track_type", "notes", "last_scored_at"), ("album_id", "title")),
     ("artist_members", ("id", "group_id", "member_name", "solo_artist_id", "display_order", "is_former"), ("group_id", "member_name")),
-    ("artist_watchlist", ("id", "name", "artist_type", "generation", "status", "parent_groups", "members", "predicted_score", "predicted_hits", "predicted_total", "predicted_tracks_json", "predicted_at", "date_added", "notes"), ("name",)),
+    ("artist_watchlist", ("id", "name", "artist_type", "country", "debut_year", "generation", "status", "parent_groups", "members", "predicted_score", "predicted_hits", "predicted_total", "predicted_tracks_json", "predicted_at", "date_added", "notes"), ("name",)),
 )
 
 
@@ -1417,18 +1426,22 @@ def graduate_watchlist_artist(conn: sqlite3.Connection, artist_name: str) -> boo
     data = dict(row)
     cur.execute("DELETE FROM artist_watchlist WHERE id = ?", (data["id"],))
 
-    # Carry over generation, status, and artist_type if not set on the active artist
-    cur.execute("SELECT id, generation, status, artist_type FROM artists WHERE LOWER(name) = LOWER(?)", (artist_name.strip(),))
+    # Carry over country, debut_year, generation, status, and artist_type if not set on the active artist
+    cur.execute("SELECT id, country, debut_year, generation, status, artist_type FROM artists WHERE LOWER(name) = LOWER(?)", (artist_name.strip(),))
     ar_row = cur.fetchone()
     if ar_row:
         artist_id = ar_row["id"]
         cur.execute("""
             UPDATE artists
-            SET generation = COALESCE(?, generation),
+            SET country = COALESCE(?, country),
+                debut_year = COALESCE(?, debut_year),
+                generation = COALESCE(?, generation),
                 status = COALESCE(?, status),
                 artist_type = COALESCE(?, artist_type)
             WHERE id = ?
         """, (
+            _normalize_country_code(data.get("country")),
+            data.get("debut_year"),
             data.get("generation"),
             data.get("status"),
             data.get("artist_type"),
@@ -1461,7 +1474,7 @@ def get_watchlist_artists(artist_type: Optional[str] = None) -> List[Dict[str, A
     with get_connection() as conn:
         cur = conn.cursor()
         query = """
-            SELECT id, name, artist_type, generation, status, parent_groups, members,
+            SELECT id, name, artist_type, country, debut_year, generation, status, parent_groups, members,
                    predicted_score, predicted_hits, predicted_total, predicted_tracks_json,
                    predicted_at, date_added, notes
             FROM artist_watchlist
@@ -1483,16 +1496,42 @@ def get_watchlist_artists(artist_type: Optional[str] = None) -> List[Dict[str, A
         return [dict(r) for r in cur.fetchall()]
 
 
+def _normalize_country_code(val: Optional[str]) -> Optional[str]:
+    """Normalizes a country code to uppercase ('KR', 'JP', 'INTL') or None."""
+    if val is None:
+        return None
+    cleaned = str(val).strip().upper()
+    if not cleaned:
+        return None
+    if cleaned == "INTL" or (len(cleaned) == 2 and cleaned.isascii() and cleaned.isalpha()):
+        return cleaned
+    return None
+
+
+def _normalize_country_codes_csv(raw: Any) -> str:
+    """Parses, validates, and deduplicates a comma-separated list of country codes."""
+    if not raw or not isinstance(raw, str):
+        return ""
+    seen: List[str] = []
+    for tok in raw.split(","):
+        norm = _normalize_country_code(tok)
+        if norm and norm not in seen:
+            seen.append(norm)
+    return ", ".join(seen)
+
+
 def add_watchlist_artist(payload: Dict[str, Any]) -> int:
     """Inserts a prospective artist into the watchlist queue."""
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute("""
-            INSERT INTO artist_watchlist (name, artist_type, generation, status, parent_groups, members, date_added, notes)
-            VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, date('now')), ?)
+            INSERT INTO artist_watchlist (name, artist_type, country, debut_year, generation, status, parent_groups, members, date_added, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, date('now')), ?)
         """, (
             payload["name"].strip(),
             payload.get("artist_type", "group"),
+            _normalize_country_code(payload.get("country")),
+            payload.get("debut_year"),
             payload.get("generation"),
             payload.get("status", "Active"),
             payload.get("parent_groups"),
@@ -1510,11 +1549,13 @@ def update_watchlist_artist(watchlist_id: int, payload: Dict[str, Any]) -> bool:
         cur = conn.cursor()
         cur.execute("""
             UPDATE artist_watchlist
-            SET name = ?, artist_type = ?, generation = ?, status = ?, parent_groups = ?, members = ?, notes = ?
+            SET name = ?, artist_type = ?, country = ?, debut_year = ?, generation = ?, status = ?, parent_groups = ?, members = ?, notes = ?
             WHERE id = ?
         """, (
             payload["name"].strip(),
             payload.get("artist_type", "group"),
+            _normalize_country_code(payload.get("country")),
+            payload.get("debut_year"),
             payload.get("generation"),
             payload.get("status", "Active"),
             payload.get("parent_groups"),
@@ -1706,6 +1747,7 @@ def get_all_artist_profiles() -> List[Dict[str, Any]]:
                 ar.generation,
                 COALESCE(ar.status, 'Active') AS status,
                 COALESCE(ar.artist_type, 'group') AS artist_type,
+                ar.country,
                 COUNT(al.id) AS album_count
             FROM artists ar
             LEFT JOIN albums al ON al.artist_id = ar.id
@@ -1762,14 +1804,15 @@ def create_artist_profile(payload: Dict[str, Any]) -> int:
     generation = payload.get("generation")
     status = payload.get("status", "Active")
     artist_type = payload.get("artist_type", "group")
+    country = _normalize_country_code(payload.get("country"))
     members = payload.get("members")
 
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute("""
-            INSERT INTO artists (name, debut_year, generation, status, artist_type)
-            VALUES (?, ?, ?, ?, ?)
-        """, (name, debut_year, generation, status, artist_type))
+            INSERT INTO artists (name, debut_year, generation, status, artist_type, country)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (name, debut_year, generation, status, artist_type, country))
         artist_id = cur.lastrowid
 
         if artist_type == "group":
@@ -1802,14 +1845,15 @@ def update_artist_profile(artist_id: int, payload: Dict[str, Any]):
     generation = payload.get("generation")
     status = payload.get("status", "Active")
     artist_type = payload.get("artist_type", "group")
+    country = _normalize_country_code(payload.get("country"))
     members = payload.get("members")
 
     with get_connection() as conn:
         conn.execute("""
             UPDATE artists 
-            SET name = ?, debut_year = ?, generation = ?, status = ?, artist_type = ?
+            SET name = ?, debut_year = ?, generation = ?, status = ?, artist_type = ?, country = ?
             WHERE id = ?
-        """, (name, debut_year, generation, status, artist_type, artist_id))
+        """, (name, debut_year, generation, status, artist_type, country, artist_id))
 
         if artist_type == "group":
             # Clear any stale soloist links if artist was converted from solo to group
@@ -2086,11 +2130,11 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
 
         # 0. Resolve artist metadata & ID
         cur.execute("""
-            SELECT id, name, debut_year, generation, COALESCE(status, 'Active') AS status, COALESCE(artist_type, 'group') AS artist_type 
+            SELECT id, name, debut_year, generation, COALESCE(status, 'Active') AS status, COALESCE(artist_type, 'group') AS artist_type, country 
             FROM artists 
             WHERE py_lower(name) = py_lower(?)
         """, (artist,))
-        artist_meta = dict(cur.fetchone() or {"id": None, "debut_year": None, "generation": None, "status": "Active", "artist_type": "group"})
+        artist_meta = dict(cur.fetchone() or {"id": None, "debut_year": None, "generation": None, "status": "Active", "artist_type": "group", "country": None})
         artist_id = artist_meta["id"]
 
         # Raw catalog totals (all releases and tracks in DB for this artist)
@@ -2463,8 +2507,10 @@ def get_artist_summary_metrics(artist: str) -> Dict[str, Any]:
             "active_years": active_years,
             "tracks_per_year": tracks_per_year,
             "generation": artist_meta.get("generation"),
+            "debut_year": artist_meta.get("debut_year"),
             "status": artist_meta.get("status", "Active"),
             "artist_type": artist_meta.get("artist_type", "group"),
+            "country": artist_meta.get("country"),
             "members": members,
             "parent_groups": parent_groups,
             "title_bsides": title_bside_metrics,
@@ -2689,6 +2735,7 @@ def get_all_artists_summary() -> List[Dict[str, Any]]:
                 ar.status,
                 ar.debut_year,
                 ar.artist_type,
+                ar.country,
                 COUNT(DISTINCT al.id) AS raw_total_albums,
                 COUNT(tr.id) AS total_catalog_tracks,
                 COUNT(tr.rating) AS total_rated_tracks,
@@ -2862,6 +2909,7 @@ def get_all_artists_summary() -> List[Dict[str, Any]]:
                 "status": r["status"] or "Active",
                 "debut_year": r["debut_year"],
                 "artist_type": artist_type,
+                "country": r["country"],
                 "parent_groups": parent_groups,
                 "raw_total_albums": r["raw_total_albums"],
                 "plotted_albums_count": included_releases_map.get(r["artist_id"], 0),
@@ -2976,6 +3024,7 @@ ALLOWED_DASHBOARD_CARD_KEYS = (
 DEFAULT_APP_SETTINGS: Dict[str, Any] = {
     "hit_threshold": 3.5,
     "rookie_gate_tracks": 12,
+    "country_codes": "KR, JP, INTL",
     "deep_dive": {
         "cards": ["qwar", "score_hit", "perfect_5", "volume"],
     },
@@ -3102,6 +3151,7 @@ def update_app_settings(updates: Dict[str, Any]) -> Dict[str, Any]:
     hit = float(merged.get("hit_threshold", 3.5))
     merged["hit_threshold"] = round(min(5.0, max(1.0, hit)), 1)
     merged["rookie_gate_tracks"] = max(1, int(merged.get("rookie_gate_tracks", 12)))
+    merged["country_codes"] = _normalize_country_codes_csv(merged.get("country_codes", "KR, JP, INTL"))
 
     dd = merged.get("deep_dive", {})
     raw_dd_cards = [c for c in (dd.get("cards") if isinstance(dd.get("cards"), list) else []) if c in ALLOWED_DEEP_DIVE_CARD_KEYS]
@@ -3159,7 +3209,7 @@ def update_app_settings(updates: Dict[str, Any]) -> Dict[str, Any]:
             )
             """
         )
-        for key in ("hit_threshold", "rookie_gate_tracks", "deep_dive", "tier_list", "qwar_benchmarks", "category_leaders"):
+        for key in ("hit_threshold", "rookie_gate_tracks", "country_codes", "deep_dive", "tier_list", "qwar_benchmarks", "category_leaders"):
             conn.execute(
                 """
                 INSERT INTO app_settings (key, value_json, updated_at)
@@ -3175,7 +3225,7 @@ def update_app_settings(updates: Dict[str, Any]) -> Dict[str, Any]:
 
 
 SETTINGS_SECTION_KEYS: Dict[str, Tuple[str, ...]] = {
-    "app_wide": ("hit_threshold", "rookie_gate_tracks"),
+    "app_wide": ("hit_threshold", "rookie_gate_tracks", "country_codes"),
     "deep_dive": ("deep_dive", "qwar_benchmarks"),
     "compare": (),
     "dashboards": ("category_leaders", "tier_list"),

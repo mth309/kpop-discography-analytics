@@ -333,6 +333,8 @@ class TestRosterAndLifecycle(unittest.TestCase):
         wl_id = database.add_watchlist_artist({
             "name": "MEOVV",
             "artist_type": "group",
+            "country": "kr",
+            "debut_year": 2024,
             "generation": "Gen 5",
             "status": "Active",
             "members": "Sooin, Gawon, Anna, Narin, Ella",
@@ -343,6 +345,8 @@ class TestRosterAndLifecycle(unittest.TestCase):
         items = database.get_watchlist_artists()
         meovv = next((i for i in items if i["name"] == "MEOVV"), None)
         self.assertIsNotNone(meovv)
+        self.assertEqual(meovv["country"], "KR")
+        self.assertEqual(meovv["debut_year"], 2024)
         self.assertEqual(meovv["members"], "Sooin, Gawon, Anna, Narin, Ella")
         self.assertEqual(meovv["notes"], "The Black Label girl group")
 
@@ -350,6 +354,8 @@ class TestRosterAndLifecycle(unittest.TestCase):
         database.update_watchlist_artist(wl_id, {
             "name": "MEOVV",
             "artist_type": "group",
+            "country": "intl",
+            "debut_year": 2025,
             "generation": "Gen 5",
             "status": "Active",
             "members": "Sooin, Gawon, Anna, Narin, Ella, *Guest",
@@ -357,6 +363,8 @@ class TestRosterAndLifecycle(unittest.TestCase):
         })
         items_updated = database.get_watchlist_artists()
         meovv_up = next((i for i in items_updated if i["id"] == wl_id), None)
+        self.assertEqual(meovv_up["country"], "INTL")
+        self.assertEqual(meovv_up["debut_year"], 2025)
         self.assertIn("*Guest", meovv_up["members"])
         self.assertEqual(meovv_up["notes"], "Updated note with debut single")
         self.assertIsNone(meovv_up["predicted_score"])

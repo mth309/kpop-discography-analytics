@@ -177,6 +177,7 @@ class ArtistUpdate(BaseModel):
     generation: Optional[str] = None
     status: Optional[str] = "Active"
     artist_type: Optional[str] = "group"
+    country: Optional[str] = None
     members: Optional[List[str]] = None
     parent_groups: Optional[str] = None
 
@@ -188,6 +189,8 @@ class WatchlistIn(BaseModel):
     """Pydantic model representing an artist watchlist prospect entry."""
     name: str
     artist_type: Optional[str] = "group"
+    country: Optional[str] = None
+    debut_year: Optional[int] = None
     generation: Optional[str] = None
     status: Optional[str] = "Active"
     parent_groups: Optional[str] = None
@@ -247,7 +250,7 @@ def export_csv():
         
         # Write Header
         writer.writerow([
-            "Artist", "Artist Type", "Affiliated Groups", "Generation", "Debut Year", "Artist Status", "Members",
+            "Artist", "Artist Type", "Country", "Affiliated Groups", "Generation", "Debut Year", "Artist Status", "Members",
             "Album Title", "Album Type", "Release Date", "MB Release Group ID",
             "Track Number", "Track Title", "Track Type", "Title Track", "Rating", "Notes"
         ])
@@ -257,6 +260,7 @@ def export_csv():
             writer.writerow([
                 _sanitize_csv_cell(r["artist"]),
                 r["artist_type"] or "group",
+                r["country"] or "",
                 _sanitize_csv_cell(r["parent_group_name"] or ""),
                 r["generation"] or "",
                 r["debut_year"] or "",

@@ -30,18 +30,21 @@ class TestAppSettingsAndFisherJenks(unittest.TestCase):
         defaults = database.get_app_settings()
         self.assertEqual(defaults["hit_threshold"], 3.5)
         self.assertEqual(defaults["rookie_gate_tracks"], 12)
+        self.assertEqual(defaults["country_codes"], "KR, JP, INTL")
         self.assertEqual(defaults["tier_list"]["mode"], "auto")
         self.assertEqual(defaults["category_leaders"]["cards"], ["perfect_rate", "title_avg", "bside_avg", "best_album"])
 
         updated = database.update_app_settings({
             "hit_threshold": 4.0,
             "rookie_gate_tracks": 10,
+            "country_codes": " kr, jp, japan, 12, ph, KR, intl, too_long ",
             "deep_dive": {"cards": ["qwar", "volume"]},
             "tier_list": {"show_tier_list": False},
             "category_leaders": {"cards": ["perfect_rate", "title_avg", "bside_avg", "best_album", "hit_rate", "qwar_rate"]},
         })
         self.assertEqual(updated["hit_threshold"], 4.0)
         self.assertEqual(updated["rookie_gate_tracks"], 10)
+        self.assertEqual(updated["country_codes"], "KR, JP, PH, INTL")
         self.assertEqual(updated["deep_dive"]["cards"], ["qwar", "volume"])
         self.assertFalse(updated["tier_list"]["show_tier_list"])
         self.assertEqual(len(updated["category_leaders"]["cards"]), 6)
@@ -49,6 +52,7 @@ class TestAppSettingsAndFisherJenks(unittest.TestCase):
         # Per-section reset resets dashboards without touching app_wide or deep_dive
         sec_reset = database.reset_app_settings(section="dashboards")
         self.assertEqual(sec_reset["hit_threshold"], 4.0)
+        self.assertEqual(sec_reset["country_codes"], "KR, JP, PH, INTL")
         self.assertEqual(sec_reset["deep_dive"]["cards"], ["qwar", "volume"])
         self.assertTrue(sec_reset["tier_list"]["show_tier_list"])
         self.assertEqual(sec_reset["category_leaders"]["cards"], ["perfect_rate", "title_avg", "bside_avg", "best_album"])
@@ -59,6 +63,7 @@ class TestAppSettingsAndFisherJenks(unittest.TestCase):
         reset = database.reset_app_settings()
         self.assertEqual(reset["hit_threshold"], 3.5)
         self.assertEqual(reset["rookie_gate_tracks"], 12)
+        self.assertEqual(reset["country_codes"], "KR, JP, INTL")
 
     def test_dynamic_hit_threshold_parity_between_deep_dive_and_dashboard(self):
         database.commit_album_payload({

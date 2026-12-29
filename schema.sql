@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS artists (
     generation TEXT,
     status TEXT DEFAULT 'Active',
     artist_type TEXT DEFAULT 'group',
+    country TEXT,
     parent_groups TEXT
 );
 
@@ -51,6 +52,8 @@ CREATE TABLE IF NOT EXISTS artist_watchlist (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
     artist_type TEXT DEFAULT 'group',
+    country TEXT,
+    debut_year INTEGER,
     generation TEXT,
     status TEXT DEFAULT 'Active',
     parent_groups TEXT,

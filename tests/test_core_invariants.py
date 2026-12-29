@@ -389,8 +389,8 @@ class TestCoreInvariants(unittest.TestCase):
                 # 1. Add test watchlist artist who is 'Disbanded' and 'solo'
                 test_artist_name = "__TestGraduationArtist__"
                 cur.execute("""
-                    INSERT INTO artist_watchlist (name, artist_type, generation, status, parent_groups)
-                    VALUES (?, 'solo', '3rd Gen', 'Disbanded', 'IZ*ONE')
+                    INSERT INTO artist_watchlist (name, artist_type, country, debut_year, generation, status, parent_groups)
+                    VALUES (?, 'solo', 'jp', 2018, '3rd Gen', 'Disbanded', 'IZ*ONE')
                 """, (test_artist_name,))
 
                 # 2. Simulate commit_album_payload creating the artist first with table defaults
@@ -404,9 +404,11 @@ class TestCoreInvariants(unittest.TestCase):
                 graduated = database.graduate_watchlist_artist(conn, test_artist_name)
                 self.assertTrue(graduated)
 
-                # 4. Verify status, generation, and artist_type were properly updated to the watchlist values
-                cur.execute("SELECT generation, status, artist_type FROM artists WHERE id = ?", (artist_id,))
+                # 4. Verify country, debut_year, status, generation, and artist_type were properly updated to the watchlist values
+                cur.execute("SELECT country, debut_year, generation, status, artist_type FROM artists WHERE id = ?", (artist_id,))
                 updated = dict(cur.fetchone())
+                self.assertEqual(updated["country"], "JP")
+                self.assertEqual(updated["debut_year"], 2018)
                 self.assertEqual(updated["generation"], "3rd Gen")
                 self.assertEqual(updated["status"], "Disbanded")
                 self.assertEqual(updated["artist_type"], "solo")

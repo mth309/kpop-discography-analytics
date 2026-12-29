@@ -45,6 +45,71 @@ let currentArtistSummaryData = null; // Cache for snappy re-renders on toggle
 // ============================================================================
 let currentHitThreshold = 3.5;
 let currentRookieGateTracks = 12;
+let currentCountryCodes = "KR, JP, INTL";
+
+const _regionDisplayNames = (typeof Intl !== "undefined" && typeof Intl.DisplayNames === "function")
+  ? new Intl.DisplayNames(["en"], { type: "region" })
+  : null;
+
+function resolveCountryInfo(code) {
+  if (!code) return null;
+  const norm = String(code).trim().toUpperCase();
+  if (!norm) return null;
+  if (norm === "INTL") {
+    return { code: "INTL", name: "International / Multinational", flag: "🌐" };
+  }
+  if (!/^[A-Z]{2}$/.test(norm)) return null;
+  let name = norm;
+  if (_regionDisplayNames) {
+    try {
+      const resolved = _regionDisplayNames.of(norm);
+      if (!resolved || resolved.toUpperCase() === norm) return null;
+      name = resolved;
+    } catch (_) {
+      return null;
+    }
+  }
+  const flag = String.fromCodePoint(
+    0x1F1E6 + norm.charCodeAt(0) - 65,
+    0x1F1E6 + norm.charCodeAt(1) - 65
+  );
+  return { code: norm, name, flag };
+}
+
+function parseCountryCodesList(rawStr) {
+  if (!rawStr) return [];
+  const seen = new Set();
+  const out = [];
+  for (const tok of String(rawStr).split(",")) {
+    const info = resolveCountryInfo(tok);
+    if (info && !seen.has(info.code)) {
+      seen.add(info.code);
+      out.push(info);
+    }
+  }
+  return out;
+}
+
+function renderCountryFlag(code, extraClass = "") {
+  const info = resolveCountryInfo(code);
+  if (!info) return "";
+  return `<span class="inline-block leading-none cursor-help text-[13px] ${extraClass}" title="${escapeHtml(info.name)} (${escapeHtml(info.code)})">${info.flag}</span>`;
+}
+
+function populateCountrySelect(selectId, selectedCode = "") {
+  const el = document.getElementById(selectId);
+  if (!el) return;
+  const list = parseCountryCodesList(currentCountryCodes);
+  const normSel = String(selectedCode || "").trim().toUpperCase();
+  if (normSel && !list.some(c => c.code === normSel)) {
+    const extra = resolveCountryInfo(normSel);
+    if (extra) list.push(extra);
+  }
+  el.innerHTML = `<option value="">Unspecified</option>` + list.map(c =>
+    `<option value="${escapeHtml(c.code)}">${c.flag} ${escapeHtml(c.name)} (${escapeHtml(c.code)})</option>`
+  ).join("");
+  el.value = normSel && list.some(c => c.code === normSel) ? normSel : "";
+}
 
 const QWAR_BENCHMARKS = {
   mode: 'auto',
@@ -516,8 +581,13 @@ function getStatusBadge(status) {
   return `<span class="whitespace-nowrap text-[10px] bg-emerald-950 text-emerald-400 border border-emerald-800 px-1.5 py-0.5 rounded font-medium">Active</span>`;
 }
 
-function getGenerationBadge(gen) {
-  if (!gen) return `<span class="text-[10px] text-slate-600">--</span>`;
+function getGenerationBadge(gen, debutYear = null) {
+  if (!gen) {
+    if (debutYear) {
+      return `<span class="whitespace-nowrap inline-block text-[10px] bg-slate-900 text-slate-300 border-slate-700 border px-2 py-0.5 rounded font-mono font-medium" title="Debut year">${escapeHtml(String(debutYear))}</span>`;
+    }
+    return `<span class="text-[10px] text-slate-600">--</span>`;
+  }
 
   const genKey = gen.trim();
   let colorClasses = "bg-indigo-950 text-indigo-300 border-indigo-800"; // default
@@ -1206,7 +1276,7 @@ function renderLibraryArtistsTable(items) {
   }
 
   tbody.innerHTML = items.map(a => {
-    const genBadge = a.generation ? getGenerationBadge(a.generation) : '--';
+    const genBadge = getGenerationBadge(a.generation, a.debut_year);
     const statusBadge = getStatusBadge(a.status);
     const scoreText = a.avg_rating !== null && a.avg_rating !== undefined ? parseFloat(a.avg_rating).toFixed(2) : '--';
 
@@ -1216,6 +1286,8 @@ function renderLibraryArtistsTable(items) {
       memberSubtext = formatGroupMemberCountBadge(a.active_member_count, a.total_member_count);
     }
 
+    const countryFlag = renderCountryFlag(a.country, "ml-1.5");
+
     return `
       <tr class="hover:bg-slate-800/40">
         <td class="py-2.5 px-3">
@@ -1223,7 +1295,7 @@ function renderLibraryArtistsTable(items) {
             <button type="button" onclick="directEditArtist(${a.id})" 
                     class="text-left font-semibold text-slate-200 hover:text-indigo-400 hover:underline transition">
               ${escapeHtml(a.name)}
-            </button>
+            </button>${countryFlag}
             ${memberSubtext}
           </div>
         </td>
@@ -1256,6 +1328,7 @@ function openNewArtistModal(context = 'library') {
   document.getElementById("edit-artist-debut").value = "";
   document.getElementById("edit-artist-gen").value = "";
   document.getElementById("edit-artist-status").value = "Active";
+  populateCountrySelect("edit-artist-country", "");
   document.getElementById("edit-artist-type").value = "solo"; // default to solo for quick soloist additions
   document.getElementById("edit-artist-members").value = "";
   document.getElementById("edit-artist-parent-groups").value = "";
@@ -2394,8 +2467,9 @@ async function renderAnalytics() {
     const badgeContainer = document.getElementById("analytics-artist-badges");
     if (badgeContainer) {
       const statusBadge = getStatusBadge(data.status);
-      const genBadge = data.generation ? getGenerationBadge(data.generation) : "";
-      badgeContainer.innerHTML = `${genBadge} ${statusBadge}`;
+      const genBadge = (data.generation || data.debut_year) ? getGenerationBadge(data.generation, data.debut_year) : "";
+      const countryFlag = renderCountryFlag(data.country, "text-base ml-0.5");
+      badgeContainer.innerHTML = `${genBadge} ${statusBadge} ${countryFlag}`;
     }
 
     // Populate Dynamic Full-Width Metric Card: Members or Parent Group
@@ -2817,6 +2891,7 @@ function startEditArtist(id) {
   document.getElementById("edit-artist-debut").value = artist.debut_year || "";
   document.getElementById("edit-artist-gen").value = artist.generation || "";
   document.getElementById("edit-artist-status").value = artist.status || "Active";
+  populateCountrySelect("edit-artist-country", artist.country || "");
   document.getElementById("edit-artist-type").value = artist.artist_type || "group";
 
   // Populate Members or Parent Group
@@ -2835,10 +2910,12 @@ function startEditArtist(id) {
   toggleArtistTypeFields();
 }
 
-function autoSelectGen() {
-  const year = parseInt(document.getElementById("edit-artist-debut").value);
-  const genSelect = document.getElementById("edit-artist-gen");
-  if (!year || isNaN(year)) return;
+function autoSelectGen(debutInputId = "edit-artist-debut", genSelectId = "edit-artist-gen", countrySelectId = "edit-artist-country") {
+  const countryCode = String(document.getElementById(countrySelectId)?.value || "").trim().toUpperCase();
+  if (countryCode !== "KR") return;
+  const year = parseInt(document.getElementById(debutInputId)?.value);
+  const genSelect = document.getElementById(genSelectId);
+  if (!genSelect || !year || isNaN(year)) return;
 
   if (year < 2003) genSelect.value = "Gen 1";
   else if (year <= 2011) genSelect.value = "Gen 2";
@@ -2869,6 +2946,7 @@ async function saveArtistDetails() {
     debut_year: debut ? parseInt(debut) : null,
     generation: gen || null,
     status: status,
+    country: document.getElementById("edit-artist-country")?.value || null,
     artist_type: artistType,
     members: artistType === "group" ? membersList : null,
     parent_groups: parentGroupsInput
@@ -3645,12 +3723,131 @@ function renderTierList(type = 'group', artists = []) {
   body.innerHTML = rowsHtml;
 }
 
+const COUNTRY_UNSET_KEY = "__UNSET__";
+const dashCountryFilterState = {
+  group: { available: [], selected: null }, // null = all available chips selected
+  solo: { available: [], selected: null },
+};
+
+function _getArtistCountryKey(artistRecord) {
+  const raw = artistRecord && artistRecord.country ? String(artistRecord.country).trim().toUpperCase() : "";
+  return raw || COUNTRY_UNSET_KEY;
+}
+
+function renderDashboardCountryChips(type = 'group') {
+  const isGroup = type === 'group';
+  const container = document.getElementById(isGroup ? "group-dash-country-filter" : "solo-dash-country-filter");
+  if (!container) return false;
+
+  const present = new Set();
+  for (const d of allArtistsData) {
+    const dIsGroup = (d.artist_type || 'group') === 'group';
+    if (isGroup ? !dIsGroup : dIsGroup) continue;
+    present.add(_getArtistCountryKey(d));
+  }
+
+  const hasAnyRealCountry = Array.from(present).some(k => k !== COUNTRY_UNSET_KEY);
+  const state = dashCountryFilterState[isGroup ? 'group' : 'solo'];
+
+  if (!hasAnyRealCountry) {
+    state.available = [];
+    container.classList.add("hidden");
+    container.innerHTML = "";
+    return false;
+  }
+
+  // Order chips by configured country_codes order first, then any extra saved codes alphabetically, then Unset
+  const configuredOrder = parseCountryCodesList(currentCountryCodes).map(c => c.code);
+  const realCodes = Array.from(present).filter(k => k !== COUNTRY_UNSET_KEY);
+  realCodes.sort((a, b) => {
+    const ia = configuredOrder.indexOf(a);
+    const ib = configuredOrder.indexOf(b);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.localeCompare(b);
+  });
+  const ordered = present.has(COUNTRY_UNSET_KEY) ? [...realCodes, COUNTRY_UNSET_KEY] : realCodes;
+  state.available = ordered;
+
+  // Prune removed keys if a custom selection exists
+  if (state.selected !== null) {
+    const next = new Set(Array.from(state.selected).filter(k => ordered.includes(k)));
+    state.selected = next;
+  }
+
+  const isSelected = (k) => state.selected === null || state.selected.has(k);
+  const chipsHtml = ordered.map(key => {
+    const active = isSelected(key);
+    const cls = active
+      ? "bg-indigo-600/25 border-indigo-500/70 text-indigo-200 hover:bg-indigo-600/35"
+      : "bg-slate-900 border-slate-700/80 text-slate-500 hover:text-slate-300 hover:border-slate-600";
+
+    if (key === COUNTRY_UNSET_KEY) {
+      return `<button type="button" onclick="toggleDashboardCountryChip('${type}', '${COUNTRY_UNSET_KEY}')"
+                      class="px-2 py-1 rounded border text-[11px] font-medium transition whitespace-nowrap ${cls}"
+                      title="Artists without a country/origin assigned">Unset</button>`;
+    }
+    const info = resolveCountryInfo(key);
+    const label = info ? `${info.flag} ${escapeHtml(info.code)}` : escapeHtml(key);
+    const tip = info ? `${info.name} (${info.code})` : key;
+    return `<button type="button" onclick="toggleDashboardCountryChip('${type}', '${escapeJsArg(key)}')"
+                    class="px-2 py-1 rounded border text-[11px] font-medium transition whitespace-nowrap ${cls}"
+                    title="${escapeHtml(tip)}">${label}</button>`;
+  }).join("");
+
+  container.classList.remove("hidden");
+  container.innerHTML = `
+    <div class="flex items-center gap-2 mb-1">
+      <span class="text-slate-400 font-semibold uppercase">Country / Origin</span>
+      <button type="button" onclick="setAllDashboardCountryChips('${type}', true)"
+              class="text-[10px] text-slate-400 hover:text-indigo-300 hover:underline underline-offset-2 transition">All</button>
+      <span class="text-slate-700 text-[10px]">·</span>
+      <button type="button" onclick="setAllDashboardCountryChips('${type}', false)"
+              class="text-[10px] text-slate-400 hover:text-indigo-300 hover:underline underline-offset-2 transition">None</button>
+    </div>
+    <div class="flex flex-wrap items-center gap-1.5 min-h-[30px]">${chipsHtml}</div>
+  `;
+  return true;
+}
+
+function toggleDashboardCountryChip(type, key) {
+  const isGroup = type === 'group';
+  const state = dashCountryFilterState[isGroup ? 'group' : 'solo'];
+  if (state.selected === null) {
+    state.selected = new Set(state.available);
+  }
+  if (state.selected.has(key)) {
+    state.selected.delete(key);
+  } else {
+    state.selected.add(key);
+  }
+  if (state.selected.size === state.available.length) {
+    state.selected = null;
+  }
+  if (isGroup) allArtistsCurrentPage = 1;
+  else soloArtistsCurrentPage = 1;
+  renderArtistDashboardTable(type);
+}
+
+function setAllDashboardCountryChips(type, selectAll) {
+  const isGroup = type === 'group';
+  const state = dashCountryFilterState[isGroup ? 'group' : 'solo'];
+  state.selected = selectAll ? null : new Set();
+  if (isGroup) allArtistsCurrentPage = 1;
+  else soloArtistsCurrentPage = 1;
+  renderArtistDashboardTable(type);
+}
+
 function renderArtistDashboardTable(type = 'group') {
   const isGroup = type === 'group';
   const genFilter = isGroup ? (document.getElementById("group-dash-gen")?.value || "") : "";
   const statusFilter = isGroup
     ? (document.getElementById("group-dash-status")?.value || "")
     : (document.getElementById("solo-dash-status")?.value || "");
+
+  const countryFilterActive = renderDashboardCountryChips(type);
+  const countryState = dashCountryFilterState[isGroup ? 'group' : 'solo'];
 
   const sortColumn = isGroup ? allArtistsSortColumn : soloArtistsSortColumn;
   const sortAsc = isGroup ? allArtistsSortAsc : soloArtistsSortAsc;
@@ -3664,6 +3861,9 @@ function renderArtistDashboardTable(type = 'group') {
       if (d.artist_type !== 'solo') return false;
     }
     if (statusFilter && (d.status || "Active") !== statusFilter) return false;
+    if (countryFilterActive && countryState.selected !== null) {
+      if (!countryState.selected.has(_getArtistCountryKey(d))) return false;
+    }
     return true;
   });
 
@@ -3718,7 +3918,7 @@ function renderArtistSummaryRow(d, options = {}) {
 
   let col2Html = "";
   if (isGroup) {
-    col2Html = `<td class="py-2.5 px-1.5">${getGenerationBadge(d.generation)}</td>`;
+    col2Html = `<td class="py-2.5 px-1.5">${getGenerationBadge(d.generation, d.debut_year)}</td>`;
   } else {
     const parentPills = (d.parent_groups && d.parent_groups.length > 0)
       ? d.parent_groups.map(pg => renderParentGroupBadge(pg, true)).join(" ")
@@ -3726,19 +3926,20 @@ function renderArtistSummaryRow(d, options = {}) {
     col2Html = `<td class="py-2 px-1.5 text-left w-[135px] min-w-[135px] max-w-[135px] whitespace-normal align-middle"><div class="flex flex-wrap gap-1">${parentPills}</div></td>`;
   }
 
+  const countryFlag = renderCountryFlag(d.country, "shrink-0 -ml-0.5");
   const artistCell = color
     ? `
       <span class="w-2.5 h-2.5 rounded-full inline-block shrink-0" style="background-color: ${color}"></span>
       <button type="button" onclick="jumpToSingleArtist('${escapeJsArg(d.artist)}')" 
               class="hover:underline text-left font-bold truncate" style="color: ${color}">
         ${escapeHtml(d.artist)}
-      </button>
+      </button>${countryFlag}
     `
     : `
       <button type="button" onclick="jumpToSingleArtist('${escapeJsArg(d.artist)}')" 
               class="hover:text-indigo-400 transition hover:underline text-left font-bold text-slate-200">
         ${escapeHtml(d.artist)}
-      </button>
+      </button>${countryFlag}
     `;
 
   return `
@@ -4545,14 +4746,17 @@ function renderWatchlistTable(items) {
       memberSubtext = formatGroupMemberCountBadge(item.members);
     }
 
-    const genBadge = item.generation 
-      ? getGenerationBadge(item.generation)
-      : '<span class="text-slate-600">—</span>';
+    const genBadge = getGenerationBadge(item.generation, item.debut_year);
+    const debutYearHtml = (item.generation && item.debut_year)
+      ? `<div class="text-[10px] text-slate-500 mt-0.5 font-mono">${escapeHtml(String(item.debut_year))}</div>`
+      : '';
 
     const dateAddedHtml = item.date_added
       ? `<div class="text-[10px] text-slate-500 mt-0.5 font-mono">Added on: ${escapeHtml(item.date_added)}</div>`
       : '';
     const notesStr = item.notes ? escapeHtml(item.notes) : '<span class="text-slate-600">—</span>';
+
+    const countryFlag = renderCountryFlag(item.country, "ml-1.5");
 
     return `
       <tr class="hover:bg-slate-800/40">
@@ -4562,12 +4766,12 @@ function renderWatchlistTable(items) {
                     class="text-left font-semibold text-slate-200 hover:text-indigo-400 hover:underline transition"
                     title="Click to edit ${escapeHtml(item.name)}">
               ${escapeHtml(item.name)}
-            </button>
+            </button>${countryFlag}
             ${memberSubtext}
           </div>
           ${dateAddedHtml}
         </td>
-        <td class="py-2.5 px-2">${genBadge}</td>
+        <td class="py-2.5 px-2">${genBadge}${debutYearHtml}</td>
         <td class="py-2.5 px-2">${statusBadge}</td>
         <td class="py-2.5 px-2 whitespace-nowrap">${predictionCell}</td>
         <td class="py-2.5 px-3 text-slate-400 max-w-md truncate" title="${escapeHtml(item.notes || '')}">
@@ -4619,10 +4823,13 @@ function openWatchlistModal(defaultType = 'group') {
   document.getElementById("watchlist-id").value = "";
   document.getElementById("watchlist-name").value = "";
   document.getElementById("watchlist-type").value = defaultType;
+  const debutEl = document.getElementById("watchlist-debut");
+  if (debutEl) debutEl.value = "";
   const genEl = document.getElementById("watchlist-gen");
   if (genEl) genEl.value = "";
   const statusEl = document.getElementById("watchlist-status");
   if (statusEl) statusEl.value = "Active";
+  populateCountrySelect("watchlist-country", "");
   const memberEl = document.getElementById("watchlist-members");
   if (memberEl) memberEl.value = "";
   const parentEl = document.getElementById("watchlist-parent-groups");
@@ -4641,12 +4848,16 @@ function editWatchlistEntry(id) {
   document.getElementById("watchlist-id").value = item.id;
   document.getElementById("watchlist-name").value = item.name || "";
   document.getElementById("watchlist-type").value = item.artist_type || "group";
-  
+
+  const debutEl = document.getElementById("watchlist-debut");
+  if (debutEl) debutEl.value = item.debut_year ?? "";
+
   const genEl = document.getElementById("watchlist-gen");
   if (genEl) genEl.value = item.generation || "";
   
   const statusEl = document.getElementById("watchlist-status");
   if (statusEl) statusEl.value = item.status || "Active";
+  populateCountrySelect("watchlist-country", item.country || "");
   
   const memberEl = document.getElementById("watchlist-members");
   if (memberEl) memberEl.value = item.members || "";
@@ -4674,9 +4885,12 @@ async function submitWatchlistEntry() {
   const editId = document.getElementById("watchlist-id").value;
   const artistType = document.getElementById("watchlist-type").value;
 
+  const debutRaw = document.getElementById("watchlist-debut")?.value;
   const payload = {
     name: name,
     artist_type: artistType,
+    country: document.getElementById("watchlist-country")?.value || null,
+    debut_year: debutRaw ? parseInt(debutRaw, 10) : null,
     generation: document.getElementById("watchlist-gen")?.value || null,
     status: document.getElementById("watchlist-status")?.value || "Active",
     members: artistType === "group" ? (document.getElementById("watchlist-members")?.value.trim() || null) : null,
@@ -4821,6 +5035,9 @@ function applyAppSettingsPayload(data) {
   if (typeof s.rookie_gate_tracks === "number") {
     currentRookieGateTracks = s.rookie_gate_tracks;
   }
+  if (typeof s.country_codes === "string") {
+    currentCountryCodes = s.country_codes;
+  }
   if (s.deep_dive && Array.isArray(s.deep_dive.cards)) {
     DEEP_DIVE_CONFIG.cards = [...s.deep_dive.cards];
   }
@@ -4912,6 +5129,7 @@ function populateAnalyticsSettingsForm(latestData = null) {
   };
   setVal("set-hit-threshold", currentHitThreshold.toFixed(1));
   setVal("set-rookie-gate", (latestData?.settings?.rookie_gate_tracks) ?? currentRookieGateTracks);
+  setVal("set-country-codes", (latestData?.settings?.country_codes) ?? currentCountryCodes);
 
   const tierShowEl = document.getElementById("set-tier-show");
   if (tierShowEl) tierShowEl.checked = TIER_LIST_CONFIG.showTierList !== false;
@@ -5097,6 +5315,7 @@ async function saveAnalyticsSettings() {
   const payload = {
     hit_threshold: num("set-hit-threshold", 3.5),
     rookie_gate_tracks: intVal("set-rookie-gate", 12),
+    country_codes: document.getElementById("set-country-codes")?.value ?? currentCountryCodes,
     deep_dive: {
       cards: selectedDdCards,
     },
